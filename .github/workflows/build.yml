@@ -121,10 +121,11 @@ jobs:
           tar -czf SyncWatchServer-Linux.tar.gz -C server SyncWatchServer
 
           # Try to build .deb (optional, non-failing)
+          VERSION=$(python -c "import sys; sys.path.insert(0, '.'); from core.__version__ import __version__; print(__version__)")
           mkdir -p deb/DEBIAN deb/usr/local/bin deb/usr/local/lib/syncwatch deb/usr/share/applications deb/usr/share/icons
           cat > deb/DEBIAN/control << DEBCTRL
           Package: syncwatch
-          Version: ${{ github.ref_name }}
+          Version: $VERSION
           Section: video
           Priority: optional
           Architecture: amd64
@@ -132,19 +133,6 @@ jobs:
           Description: SyncWatch — Watch Together, Perfectly Synced
            Synchronized video playback for friends with VLC & MPV support.
           DEBCTRL
-          # Normalize version for deb (remove v prefix)
-          sed -i 's/Version: v/Version: /' deb/DEBIAN/control
-          # If version is empty or still contains placeholder, use fallback
-          if ! grep -q "Version: [0-9]" deb/DEBIAN/control 2>/dev/null; then
-            echo "Package: syncwatch
-          Version: 2.0.0
-          Section: video
-          Priority: optional
-          Architecture: amd64
-          Maintainer: SyncWatch Contributors
-          Description: SyncWatch
-           SyncWatch" > deb/DEBIAN/control
-          fi
           cp -r "$OUT"/* deb/usr/local/lib/syncwatch/ 2>/dev/null || cp -r "$OUT"/. deb/usr/local/lib/syncwatch/
           chmod +x deb/usr/local/lib/syncwatch/SyncWatch
           cat > deb/usr/local/bin/syncwatch << 'WRAPPER'
