@@ -630,17 +630,37 @@ class RoomWindow(QWidget):
 
     def _on_user_updated(self, data: dict):
         uname = data.get("username", "")
-        self._users[uname] = data.get("user", {})
+        old_user = self._users.get(uname, {})
+        was_ready = bool(old_user.get("is_ready", False))
+        was_host = bool(old_user.get("is_host", False))
+        new_user = data.get("user", {})
+        self._users[uname] = new_user
+
+        # Feedback when a user becomes ready (the server pauses/unpauses and
+        # broadcasts user_update for every ready state change).
+        if not was_ready and new_user.get("is_ready", False):
+            self._sys_msg(f"{uname} is ready.", styles.GREEN)
+
+        # Keep the host reference in sync for host transfers (the server
+        # promotes the longest-connected user via user_update + room_token).
+        if new_user.get("is_host"):
+            self._host_username = uname
+            if not was_host:
+                for other, info in self._users.items():
+                    if other != uname and info.get("is_host"):
+                        info["is_host"] = False
+                self._host_file_name = new_user.get("file_name", "")
+                self._host_file_size = new_user.get("file_size", 0)
 
         # Sync local ready state if this update is about us
         if uname == self._username:
-            server_ready = data.get("user", {}).get("is_ready", False)
+            server_ready = new_user.get("is_ready", False)
             if self._is_ready != server_ready:
                 self._is_ready = server_ready
                 self._refresh_ready_btn()
 
             # Check if we became the new host
-            is_now_host = data.get("user", {}).get("is_host", False)
+            is_now_host = new_user.get("is_host", False)
             if is_now_host and not self._is_host:
                 self._is_host = True
                 self._host_username = self._username

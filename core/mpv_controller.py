@@ -27,6 +27,135 @@ from PySide6.QtCore import QObject, QTimer, Signal
 log = logging.getLogger(__name__)
 
 
+class _Win32NamedPipe:
+    """Minimal Windows named-pipe wrapper using ctypes.
+
+    MPV's JSON IPC uses a named pipe on Windows.  pywin32 is optional (and is
+    not bundled in the portable build), so use kernel32 directly instead of
+    requiring ``win32file``/``win32pipe``.
+    """
+
+    _GENERIC_READ = 0x80000000
+    _GENERIC_WRITE = 0x40000000
+    _OPEN_EXISTING = 3
+
+    def __init__(self, path: str):
+        import ctypes
+        from ctypes import wintypes
+
+        self._ctypes = ctypes
+        self._wintypes = wintypes
+        self._handle = None
+        self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32 = self._kernel32
+
+        k32.CreateFileW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        ]
+        k32.CreateFileW.restype = wintypes.HANDLE
+        k32.PeekNamedPipe.argtypes = [
+            wintypes.HANDLE,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.LPDWORD,
+            wintypes.LPDWORD,
+            wintypes.LPDWORD,
+        ]
+        k32.PeekNamedPipe.restype = wintypes.BOOL
+        k32.ReadFile.argtypes = [
+            wintypes.HANDLE,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.LPDWORD,
+            wintypes.LPVOID,
+        ]
+        k32.ReadFile.restype = wintypes.BOOL
+        k32.WriteFile.argtypes = [
+            wintypes.HANDLE,
+            wintypes.LPCVOID,
+            wintypes.DWORD,
+            wintypes.LPDWORD,
+            wintypes.LPVOID,
+        ]
+        k32.WriteFile.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+
+        handle = k32.CreateFileW(
+            path,
+            self._GENERIC_READ | self._GENERIC_WRITE,
+            0,
+            None,
+            self._OPEN_EXISTING,
+            0,
+            None,
+        )
+        invalid = ctypes.c_void_p(-1).value
+        if not handle or handle == invalid:
+            err = ctypes.get_last_error()
+            raise OSError(err, ctypes.FormatError(err).strip(), path)
+        self._handle = handle
+
+    def write(self, data: bytes) -> int:
+        written = self._wintypes.DWORD(0)
+        ok = self._kernel32.WriteFile(
+            self._handle,
+            data,
+            len(data),
+            self._ctypes.byref(written),
+            None,
+        )
+        if not ok:
+            err = self._ctypes.get_last_error()
+            raise OSError(err, self._ctypes.FormatError(err).strip())
+        return written.value
+
+    def available(self) -> int:
+        total = self._wintypes.DWORD(0)
+        ok = self._kernel32.PeekNamedPipe(
+            self._handle,
+            None,
+            0,
+            None,
+            self._ctypes.byref(total),
+            None,
+        )
+        if not ok:
+            err = self._ctypes.get_last_error()
+            raise OSError(err, self._ctypes.FormatError(err).strip())
+        return total.value
+
+    def read(self, size: int) -> bytes:
+        buf = self._ctypes.create_string_buffer(size)
+        read = self._wintypes.DWORD(0)
+        ok = self._kernel32.ReadFile(
+            self._handle,
+            buf,
+            size,
+            self._ctypes.byref(read),
+            None,
+        )
+        if not ok:
+            err = self._ctypes.get_last_error()
+            raise OSError(err, self._ctypes.FormatError(err).strip())
+        return buf.raw[:read.value]
+
+    def close(self) -> None:
+        handle = self._handle
+        self._handle = None
+        if handle:
+            try:
+                self._kernel32.CloseHandle(handle)
+            except Exception:
+                pass
+
+
 class MPVController(QObject):
     """Controls MPV media player through its JSON IPC interface."""
 
@@ -373,16 +502,13 @@ class MPVController(QObject):
         self._io_running = False
 
         # Clean up IPC (close pipe/socket)
-        if self._sock:
+        sock = self._sock
+        self._sock = None
+        if sock is not None:
             try:
-                if sys.platform == "win32":
-                    import win32file
-                    win32file.CloseHandle(self._sock)
-                else:
-                    self._sock.close()
+                sock.close()
             except Exception:
                 pass
-            self._sock = None
 
         if self._process:
             try:
@@ -413,30 +539,13 @@ class MPVController(QObject):
             return self._connect_unix_socket()
 
     def _connect_named_pipe(self) -> bool:
-        """Connect to a Windows named pipe (synchronous handle).
-        The handle blocks on read/write — safe because only the
-        I/O thread uses it."""
+        """Connect to a Windows named pipe without requiring pywin32."""
         try:
-            import win32file
-            import pywintypes
-
-            handle = win32file.CreateFile(
-                self._ipc_addr,
-                win32file.GENERIC_READ | win32file.GENERIC_WRITE,
-                0,                          # exclusive access
-                None,                       # default security
-                win32file.OPEN_EXISTING,    # pipe must already exist
-                0,                          # synchronous I/O
-                None,                       # no template
-            )
-            self._sock = handle
+            self._sock = _Win32NamedPipe(self._ipc_addr)
             return True
-        except pywintypes.error as exc:
+        except OSError as exc:
             log.debug("MPV named pipe not ready (attempt %d): %s",
                       self._connect_attempts, exc)
-            return False
-        except ImportError:
-            log.error("pywin32 not installed — MPV IPC requires pywin32 on Windows")
             return False
 
     def _connect_unix_socket(self) -> bool:
@@ -459,15 +568,15 @@ class MPVController(QObject):
     def _ipc_write(self, data: str):
         """Write to the pipe.  Synchronous — may block briefly;
         only called from the I/O thread."""
-        if not self._sock:
+        sock = self._sock
+        if not sock:
             return
         try:
             payload = data.encode("utf-8")
             if sys.platform == "win32":
-                import win32file
-                win32file.WriteFile(self._sock, payload)
+                sock.write(payload)
             else:
-                self._sock.send(payload)
+                sock.send(payload)
         except Exception as exc:
             log.debug("MPV IPC write error: %s", exc)
 
@@ -475,38 +584,23 @@ class MPVController(QObject):
         """Read a chunk from the pipe.  Non-blocking on Windows
         (uses PeekNamedPipe first); timeout-based on Unix.
         Only called from the I/O thread."""
-        if not self._sock:
+        sock = self._sock
+        if not sock:
             return None
         try:
             if sys.platform == "win32":
-                import win32pipe
-                import win32file
-                import pywintypes
-
                 # Check if data is available before reading
-                try:
-                    _, total, _ = win32pipe.PeekNamedPipe(self._sock, 0)
-                    if total == 0:
-                        return None  # no data — caller will sleep & re-check
-                except pywintypes.error:
-                    return None
+                total = sock.available()
+                if total <= 0:
+                    return None  # no data — caller will sleep & re-check
 
                 # Data available — read it (won't block)
-                hr, data = win32file.ReadFile(self._sock, min(total, 65536))
-                if data:
-                    return data.decode("utf-8", errors="replace")
+                data = sock.read(min(total, 65536))
             else:
-                data = self._sock.recv(65536)
-                if data:
-                    return data.decode("utf-8", errors="replace")
-        except pywintypes.error as exc:
-            if exc.winerror == 109:  # ERROR_BROKEN_PIPE
-                return None
-            log.debug("MPV IPC read error: %s", exc)
-            return None
-        except (BlockingIOError, socket.timeout):
-            return None
-        except OSError:
+                data = sock.recv(65536)
+            if data:
+                return data.decode("utf-8", errors="replace")
+        except (BlockingIOError, socket.timeout, OSError):
             return None
         return None
 

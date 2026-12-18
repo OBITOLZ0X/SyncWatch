@@ -5,6 +5,16 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.3] - 2026-12-18
+
+### Fixed
+- MPV on Windows now connects to MPV's JSON IPC named pipe using the built-in `ctypes`/kernel32 API instead of requiring `pywin32`, which was not bundled in the portable build
+- Loading a file with MPV now completes the ready/file-info handshake, enables the Ready button, updates the user list, and restores room chat/sync feedback (joins, ready changes, seek/pause updates)
+- Host transfers now update the new host reference and file info for all clients
+
+### Changed
+- Chat now shows a system line when a user becomes ready
+
 ## [2.1.2] - 2026-12-18
 
 ### Fixed
