@@ -5,6 +5,12 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.1] - 2026-12-18
+
+### Fixed
+- Ready toggle reliability: toggling Ready on/off/on/off now always ends paused on every client (VLC, MPV, and the room window). Pending seek verification and stale player status/seek replies can no longer override a newer pause state; paused seeks pause immediately; scheduled playback is cancelled and local pause is enforced whenever any user is not ready; stale `all_ready` or `playing` timeline updates are ignored while someone is not ready
+- Outgoing queue coalescing now replaces only consecutive tail `sync` / `pong` entries in the Python server and Cloudflare Worker, preserving causal order of `sync` relative to `all_ready`, `user_update`, and chat events so a newer pause cannot be delivered before an older all-ready/join update
+
 ## [2.3.0] - 2026-12-18
 
 ### Added

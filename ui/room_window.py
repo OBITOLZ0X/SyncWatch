@@ -533,6 +533,22 @@ class RoomWindow(QWidget):
                     pass
         self._rate_applied = 1.0
 
+    def _users_all_ready(self) -> bool:
+        return (not self._users) or all(
+            bool(u.get("is_ready")) for u in self._users.values()
+        )
+
+    def _enforce_local_pause(self):
+        """Authoritative local pause: cancel any scheduled/verified play and
+        force the player paused immediately."""
+        self._cancel_scheduled_play()
+        self._reset_player_rate()
+        self._server_playing = False
+        if self._vlc.connected and self._file_loaded:
+            # Always issue the pause request: this also invalidates any
+            # pending seek verification that could later resume playback.
+            self._vlc.set_paused(True)
+
     def _cancel_scheduled_play(self):
         self._play_generation = getattr(self, "_play_generation", 0) + 1
         try:
@@ -544,9 +560,18 @@ class RoomWindow(QWidget):
     def _on_vlc_state(self, paused: bool, position: float):
         if self._file_loaded:
             self._refresh_file_label()
-        # SAFETY: Always enforce pause when not all ready, regardless of syncing
-        if (not paused and not self._all_ready and
-                not (self._is_v2_timeline() and self._server_playing)):
+        # SAFETY: Always enforce pause whenever the room should not be
+        # playing (nobody ready yet, or authoritative timeline is paused),
+        # regardless of local syncing windows or stale seek timers.
+        if self._is_v2_timeline():
+            should_pause = (
+                self._timeline_paused
+                or not self._server_playing
+                or not self._users_all_ready()
+            )
+        else:
+            should_pause = not self._all_ready
+        if not paused and should_pause:
             self._vlc.set_paused(True)
             self._hold_syncing(1500)
             self._client.send_state(position, False)
@@ -681,6 +706,9 @@ class RoomWindow(QWidget):
 
         for name, udict in data.get("users", {}).items():
             self._users[name] = udict
+        self._all_ready = bool(self._users) and all(
+            u.get("is_ready") for u in self._users.values()
+        )
 
         self.setWindowTitle(f"SyncWatch \u2014 {self._room_name}")
         self._room_lbl.setText(f"  {self._room_name}")
@@ -720,9 +748,9 @@ class RoomWindow(QWidget):
         self._all_ready = all(u.get("is_ready") for u in self._users.values())
         if not self._all_ready:
             # A new user joined → the server pauses the room.
-            self._server_playing = False
-            self._cancel_scheduled_play()
-            self._reset_player_rate()
+            if self._is_v2_timeline():
+                self._timeline_paused = True
+            self._enforce_local_pause()
         self._refresh_user_list()
         self._sys_msg(f"{uname} joined the room.")
         log.info("USER_JOINED: %s, total users: %s", uname, list(self._users.keys()))
@@ -814,6 +842,12 @@ class RoomWindow(QWidget):
         play_at = 0 if paused else int(data.get("play_at") or 0)
         set_by = str(data.get("set_by") or "")
 
+        # Never follow a "playing" timeline while a room member is known to
+        # be not ready (protects against out-of-order/stale timeline updates).
+        if not paused and not self._users_all_ready():
+            paused = True
+            play_at = 0
+
         # Ignore stale / out-of-order timeline updates.  Equal seq is allowed
         # when it carries a newer server_ts (server drift correction).
         if seq and self._timeline_seq:
@@ -844,13 +878,13 @@ class RoomWindow(QWidget):
         if paused:
             self._cancel_scheduled_play()
             self._reset_player_rate()
+            # Force the pause immediately (invalidates any pending seek
+            # verification that could otherwise resume playback later).
+            self._vlc.set_paused(True)
             diff = self._vlc.position - pos
             if abs(diff) >= 0.75:
                 self._hold_syncing(1500)
                 self._vlc.seek_to(pos, True)
-            elif not self._vlc.paused:
-                self._hold_syncing(800)
-                self._vlc.set_paused(True)
             return
 
         # Playing: scheduled start (play_at in the future) → pre-seek paused,
@@ -860,8 +894,8 @@ class RoomWindow(QWidget):
             target_at_play = max(0.0, pos + (play_at - server_ts) / 1000.0)
             self._hold_syncing(int(max(0, play_at - now_ms)) + 1600)
             self._reset_player_rate()
-            if not self._vlc.paused:
-                self._vlc.set_paused(True)
+            # Must remain paused until play_at; also invalidates stale seeks.
+            self._vlc.set_paused(True)
             if abs(self._vlc.position - target_at_play) >= 0.5:
                 self._vlc.seek_to(target_at_play, True)
             self._scheduled_play_active = True
@@ -894,6 +928,9 @@ class RoomWindow(QWidget):
             return
         self._scheduled_play_active = False
         if self._timeline_paused or not self._server_playing:
+            return
+        if not self._users_all_ready():
+            self._enforce_local_pause()
             return
         if not (self._vlc.connected and self._file_loaded):
             return
@@ -946,7 +983,8 @@ class RoomWindow(QWidget):
                 log.info("SYNCWATCH_TELEMETRY %s", snap)
         if not (self._vlc.connected and self._file_loaded):
             return
-        if self._syncing or self._timeline_paused or not self._server_playing:
+        if (self._syncing or self._timeline_paused or not self._server_playing
+                or not self._users_all_ready()):
             self._reset_player_rate()
             return
         now_ms = self._now_server_ms()
@@ -1054,16 +1092,12 @@ class RoomWindow(QWidget):
         if hfs:
             self._host_file_size = hfs
 
-        # If any user is not ready, clear the all-ready flag and pause player
+        # If any user is not ready, clear the all-ready flag and enforce pause
         if not all(u.get("is_ready") for u in self._users.values()):
-            if self._all_ready:
-                # Was all-ready, now someone un-readied — pause locally
-                self._server_playing = False
-                self._cancel_scheduled_play()
-                self._reset_player_rate()
-                if self._vlc.connected and self._file_loaded:
-                    self._vlc.set_paused(True)
+            if self._is_v2_timeline():
+                self._timeline_paused = True
             self._all_ready = False
+            self._enforce_local_pause()
 
         self._refresh_osd_state()
         self._refresh_user_list()
@@ -1094,6 +1128,19 @@ class RoomWindow(QWidget):
         self._refresh_user_list()
 
     def _on_all_ready(self):
+        # Apply any deferred SYNC first so stale timeline state can't cause
+        # an unpause after a newer paused/not-ready update.
+        self._process_pending_sync()
+        if self._users and not all(u.get("is_ready") for u in self._users.values()):
+            # Stale ALL_READY arrived after someone became not ready.
+            self._all_ready = False
+            if self._is_v2_timeline():
+                self._timeline_paused = True
+            self._enforce_local_pause()
+            self._refresh_osd_state()
+            self._refresh_status()
+            self._update_ready_all_btn()
+            return
         self._all_ready = True
         self._vlc.osd_clear("not_ready")
         self._vlc.osd_clear("diff_file")
@@ -1105,7 +1152,8 @@ class RoomWindow(QWidget):
                 # pending (late join / already-started timeline).
                 if self._scheduled_play_active and self._play_timer.isActive():
                     pass
-                elif self._server_playing and not self._timeline_paused:
+                elif (self._server_playing and not self._timeline_paused
+                        and self._users_all_ready()):
                     now_ms = self._now_server_ms()
                     target = self._timeline_target_ms(now_ms)
                     if self._vlc.paused:
@@ -1117,11 +1165,7 @@ class RoomWindow(QWidget):
                     elif abs(self._vlc.position - target) > 1.5:
                         self._hold_syncing(1500)
                         self._vlc.seek_to(target, False)
-                elif self._timeline_paused and not self._server_playing:
-                    # Server has already finished auto-playing or legacy-like
-                    # fallback: follow the old behaviour.
-                    self._hold_syncing(500)
-                    self._vlc.set_paused(False)
+                # Otherwise stay paused and wait for the authoritative SYNC.
                 self._vlc.show_osd("All ready! Playing\u2026", 5.0)
             else:
                 self._hold_syncing(500)

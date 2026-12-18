@@ -209,6 +209,11 @@ class MPVController(QObject):
         # Queued command system (playback commands)
         self._cmd_queue: list = []
         self._cmd_busy = False
+        # Monotonic counter bumped on every explicit pause/resume request.
+        # Pending seek verification must never override a newer pause state.
+        self._pause_epoch = 0
+        self._seek_gen = 0
+        self._seek_pause_epoch = 0
 
         # IPC — all I/O runs in one background thread
         self._sock: Optional[object] = None
@@ -698,9 +703,11 @@ class MPVController(QObject):
     def set_paused(self, paused: bool):
         """Set the pause state.  Also record the fact that *we* changed it
         so the next property event doesn't re-emit the same state."""
+        paused = bool(paused)
         now = time.monotonic()
         self._position = self.position
         self._position_time = now
+        self._pause_epoch += 1
         self._send_mpv_cmd(["set_property", "pause", paused])
         self._paused = paused
         self._last_emitted_paused = paused
@@ -738,11 +745,14 @@ class MPVController(QObject):
         self._cmd_queue = [
             cmd for cmd in self._cmd_queue if cmd[0] != "seek_to"
         ]
-        self._cmd_queue.append(("seek_to", seconds, paused))
+        self._cmd_queue.append(
+            ("seek_to", float(seconds), bool(paused), self._pause_epoch)
+        )
         self._process_queue()
 
     def queue_pause(self, paused: bool):
         """Queue a pause command."""
+        paused = bool(paused)
         self._cmd_queue = [
             cmd for cmd in self._cmd_queue if cmd[0] != "pause"
         ]
@@ -757,17 +767,36 @@ class MPVController(QObject):
         cmd = self._cmd_queue.pop(0)
 
         if cmd[0] == "seek_to":
-            _, seconds, paused = cmd
-            self._exec_seek_to(seconds, paused)
+            _, seconds, paused, pause_epoch = cmd
+            self._exec_seek_to(seconds, paused, pause_epoch)
         elif cmd[0] == "pause":
             _, paused = cmd
             self.set_paused(paused)
             self._cmd_done()
 
-    def _exec_seek_to(self, seconds: float, paused: bool):
+    def _finish_seek_pause(self):
+        """Apply the seek's final pause state unless a newer explicit
+        pause/resume request arrived while the seek was in flight."""
+        if getattr(self, "_seek_pause_epoch", -1) != self._pause_epoch:
+            return
+        self.set_paused(bool(getattr(self, "_seek_paused", True)))
+
+    def _exec_seek_to(self, seconds: float, paused: bool, pause_epoch: int = -1):
         """Execute seek+pause with verification (exact seek)."""
+        self._seek_gen = getattr(self, "_seek_gen", 0) + 1
+        gen = self._seek_gen
+        # If an explicit pause/resume happened after this seek was queued,
+        # the newer state is authoritative.
+        if pause_epoch != self._pause_epoch:
+            paused = self._paused
+        paused = bool(paused)
+
         needs_seek = abs(self.position - seconds) > 0.5
         if needs_seek:
+            # Pausing must happen immediately — never leave video running
+            # while a seek is being verified/retried.
+            if paused:
+                self.set_paused(True)
             self._suppress = True
             self._send_mpv_cmd(["seek", seconds, "absolute+exact"])
             self._position = seconds
@@ -776,27 +805,29 @@ class MPVController(QObject):
             self._last_emitted_paused = paused
             self._seek_target = seconds
             self._seek_paused = paused
+            self._seek_pause_epoch = self._pause_epoch
             self._seek_retries = 0
-            QTimer.singleShot(300, self._verify_seek)
+            QTimer.singleShot(300, lambda: self._verify_seek(gen))
         else:
             self._last_emitted_pos = self.position
             self._last_emitted_paused = paused
             self.set_paused(paused)
             self._cmd_done()
 
-    def _verify_seek(self):
+    def _verify_seek(self, gen: int = -1):
         """Check if MPV reached the seek target."""
+        if gen != -1 and gen != getattr(self, "_seek_gen", 0):
+            return
         self._seek_retries += 1
         target = getattr(self, '_seek_target', 0)
         pos = self._prop_position
-        paused = getattr(self, '_seek_paused', True)
 
         if abs(pos - target) < 2.0:
             self._position = pos
             self._position_time = time.monotonic()
             self._last_emitted_pos = pos
             self._suppress = False
-            self.set_paused(paused)
+            self._finish_seek_pause()
             self._cmd_done()
             return
         elif abs(pos - target) > 20.0 and self._seek_retries >= 2:
@@ -805,19 +836,19 @@ class MPVController(QObject):
             self._position_time = time.monotonic()
             self._last_emitted_pos = pos
             self._suppress = False
-            self.set_paused(paused)
+            self._finish_seek_pause()
             self._cmd_done()
             return
         elif self._seek_retries < 6:
             log.info("Seek verify: at %.1f, target %.1f — retry %d",
                      pos, target, self._seek_retries)
             self._send_mpv_cmd(["seek", target, "absolute+exact"])
-            QTimer.singleShot(300, self._verify_seek)
+            QTimer.singleShot(300, lambda: self._verify_seek(gen))
             return
 
         log.warning("Seek verify: giving up after %d retries", self._seek_retries)
         self._suppress = False
-        self.set_paused(paused)
+        self._finish_seek_pause()
         self._cmd_done()
 
     def _cmd_done(self):

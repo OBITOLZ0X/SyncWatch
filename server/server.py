@@ -361,12 +361,15 @@ class _ClientSession:
             return
         mtype = msg_type or _message_type(message)
         # Coalesce pending state/pong updates: only the latest matters.
+        # Only replace the tail entry: earlier SYNC/PONG messages may be
+        # causally ordered before ALL_READY/USER_UPDATE/CHAT (e.g. a playing
+        # SYNC followed by ALL_READY, then a quick pause SYNC).  Replacing an
+        # older entry in place would move the newer SYNC before those events.
         if mtype in (MsgType.SYNC, MsgType.PONG):
-            for idx in range(len(self.queue) - 1, -1, -1):
-                if self.queue[idx][0] == mtype:
-                    self.queue[idx] = (mtype, message)
-                    self.event.set()
-                    return
+            if self.queue and self.queue[-1][0] == mtype:
+                self.queue[-1] = (mtype, message)
+                self.event.set()
+                return
         if len(self.queue) >= _CLIENT_QUEUE_LIMIT:
             # Drop the oldest coalescable item first, then mark the slow client
             # for closure once the queue drains to keep memory bounded.

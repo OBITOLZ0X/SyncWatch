@@ -125,12 +125,14 @@ class ClientSession {
     if (this.closed) return;
     const mtype = msgType || messageType(message);
     if (mtype === MsgType.SYNC || mtype === MsgType.PONG) {
-      for (let i = this.queue.length - 1; i >= 0; i--) {
-        if (this.queue[i][0] === mtype) {
-          this.queue[i] = [mtype, message];
-          this._scheduleFlush();
-          return;
-        }
+      // Only replace the tail entry: an earlier SYNC/PONG may be causally
+      // ordered before ALL_READY/USER_UPDATE/CHAT (playing SYNC -> ALL_READY,
+      // then a quick pause SYNC). Replacing it in place would reorder events.
+      const tail = this.queue[this.queue.length - 1];
+      if (tail && tail[0] === mtype) {
+        tail[1] = message;
+        this._scheduleFlush();
+        return;
       }
     }
     if (this.queue.length >= CLIENT_QUEUE_LIMIT) {

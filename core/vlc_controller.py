@@ -202,6 +202,10 @@ class VLCController(QObject):
         self._req_seq = 0
         self._pending_callbacks: dict = {}
         self._seek_gen = 0
+        # Monotonic counter bumped on every explicit pause/resume request.
+        # Pending seek/status replies must never override a newer pause state.
+        self._pause_epoch = 0
+        self._seek_pause_epoch = 0
 
         # Command queue: prevents overlapping VLC commands
         self._cmd_queue: list = []    # [(command_type, args), ...]
@@ -547,7 +551,7 @@ class VLCController(QObject):
 
     # ── Playback Controls ─────────────────────────────────
 
-    def _apply_pause_from_status(self, paused: bool, s):
+    def _apply_pause_from_status(self, paused: bool, s, epoch: int = None):
         """Update local pause state (and toggle VLC only if needed) using an
         already-fetched status dict so no extra round-trip is required."""
         now = time.monotonic()
@@ -555,7 +559,11 @@ class VLCController(QObject):
             pos = float(s.get("time", self._position) or 0)
             self._position = pos
             self._position_time = now
-            self._paused = s.get("state", "") != "playing"
+            if epoch is None or epoch == self._pause_epoch:
+                self._paused = s.get("state", "") != "playing"
+        if epoch is not None and epoch != self._pause_epoch:
+            # A newer explicit pause/resume request superseded this reply.
+            return
         if paused != self._paused:
             self._request_async("command=pl_pause")
         self._paused = paused
@@ -563,9 +571,14 @@ class VLCController(QObject):
 
     def set_paused(self, paused: bool):
         """Set the pause state in VLC, toggling only if needed."""
+        paused = bool(paused)
+        self._pause_epoch += 1
+        epoch = self._pause_epoch
         self._paused = paused
         self._position_time = time.monotonic()
-        self._request_async("", lambda s: self._apply_pause_from_status(paused, s))
+        self._request_async(
+            "", lambda s: self._apply_pause_from_status(paused, s, epoch)
+        )
 
     def set_position(self, seconds: float):
         """Seek VLC to *seconds*. Skips if already close enough."""
@@ -599,12 +612,15 @@ class VLCController(QObject):
         self._cmd_queue = [
             cmd for cmd in self._cmd_queue if cmd[0] != "seek_to"
         ]
-        self._cmd_queue.append(("seek_to", float(seconds), paused))
+        self._cmd_queue.append(
+            ("seek_to", float(seconds), bool(paused), self._pause_epoch)
+        )
         self._process_queue()
 
     def queue_pause(self, paused: bool):
         """Queue a pause command. Commands execute sequentially."""
         # Replace any pending pause in queue
+        paused = bool(paused)
         self._cmd_queue = [
             cmd for cmd in self._cmd_queue if cmd[0] != "pause"
         ]
@@ -620,25 +636,45 @@ class VLCController(QObject):
         cmd = self._cmd_queue.pop(0)
 
         if cmd[0] == "seek_to":
-            _, seconds, paused = cmd
-            self._exec_seek_to(seconds, paused)
+            _, seconds, paused, pause_epoch = cmd
+            self._exec_seek_to(seconds, paused, pause_epoch)
         elif cmd[0] == "pause":
             _, paused = cmd
             self.set_paused(paused)
             self._cmd_done()
 
-    def _exec_seek_to(self, seconds: float, paused: bool):
+    def _finish_seek_pause(self, status=None):
+        """Apply the seek's final pause state unless a newer explicit
+        pause/resume request arrived while the seek was in flight."""
+        if getattr(self, "_seek_pause_epoch", -1) != self._pause_epoch:
+            return
+        paused = bool(getattr(self, "_seek_paused", True))
+        if status is not None:
+            self._apply_pause_from_status(paused, status, self._pause_epoch)
+        else:
+            self.set_paused(paused)
+
+    def _exec_seek_to(self, seconds: float, paused: bool, pause_epoch: int = -1):
         """Execute a seek+pause with verification. Retries until VLC confirms position."""
+        self._seek_gen = getattr(self, "_seek_gen", 0) + 1
+        gen = self._seek_gen
+        # A newer explicit pause/resume overrides the seek's queued state.
+        if pause_epoch != self._pause_epoch:
+            paused = self._paused
+        paused = bool(paused)
         needs_seek = abs(self.position - seconds) > 0.5
         if needs_seek:
+            # Pausing must happen immediately — never leave video running
+            # while a seek is being verified/retried.
+            if paused:
+                self.set_paused(True)
             self._suppress = True
             self._request_async(f"command=seek&val={float(seconds):.3f}")
             self._position = seconds
             self._position_time = time.monotonic()
-            self._seek_gen = getattr(self, "_seek_gen", 0) + 1
-            gen = self._seek_gen
             self._seek_target = seconds
             self._seek_paused = paused
+            self._seek_pause_epoch = self._pause_epoch
             self._seek_retries = 0
             QTimer.singleShot(300, lambda: self._verify_seek(gen))
         else:
@@ -658,14 +694,13 @@ class VLCController(QObject):
         if gen != getattr(self, "_seek_gen", 0):
             return
         self._seek_retries += 1
-        paused = getattr(self, "_seek_paused", True)
         if s:
             pos = float(s.get("time", 0) or 0)
             if abs(pos - target) < 3.0:
                 self._position = pos
                 self._position_time = time.monotonic()
                 self._suppress = False
-                self._apply_pause_from_status(paused, s)
+                self._finish_seek_pause(s)
                 self._cmd_done()
                 return
             if abs(pos - target) > 20.0 and self._seek_retries >= 2:
@@ -673,7 +708,7 @@ class VLCController(QObject):
                 self._position = pos
                 self._position_time = time.monotonic()
                 self._suppress = False
-                self._apply_pause_from_status(paused, s)
+                self._finish_seek_pause(s)
                 self._cmd_done()
                 return
             if self._seek_retries < 6:
@@ -686,7 +721,7 @@ class VLCController(QObject):
         # Fallback: max retries reached or HTTP failed
         log.warning("Seek verify: giving up after %d retries", self._seek_retries)
         self._suppress = False
-        self.set_paused(paused)
+        self._finish_seek_pause()
         self._cmd_done()
 
     def _apply_pending_pause(self):
