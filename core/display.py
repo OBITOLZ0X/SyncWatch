@@ -1,10 +1,11 @@
 """
 SyncWatch - Display helpers for public server addresses.
 
-Server cards never show a raw hostname.  Each address is reduced to a
-partially masked IPv4/IPv6 pair followed by the port, for example::
+Server cards never show a raw hostname.  Each address is reduced to one
+partially masked IP (IPv4 preferred, IPv6 as fallback) followed by the
+port, for example::
 
-    104.21.***.***:443  ·  2606:4700................:443
+    104.21.***.***:443
 """
 import socket
 
@@ -80,11 +81,11 @@ def resolve_host_ips(host: str, port: int = 443) -> tuple:
 
 
 def server_display_addr(server_data: dict) -> str:
-    """Return the masked IPv4/IPv6 address pair with the server port.
+    """Return one masked IP address followed by the server port.
 
-    Stored ``ipv4``/``ipv6`` fields are preferred.  When they are missing the
-    raw ``host`` is used if it already is an IP address; otherwise a masked
-    hostname is shown as a last resort.
+    IPv4 is preferred; IPv6 is used only when no IPv4 address is available.
+    When both are missing, the raw ``host`` is used if it already is an IP
+    address; otherwise a masked hostname is shown as a last resort.
     """
     port = server_data.get("port", 8765)
     ipv4 = str(server_data.get("ipv4") or "")
@@ -105,13 +106,8 @@ def server_display_addr(server_data: dict) -> str:
     if not ipv6 and _is_ipv6(host):
         ipv6 = host.split("%", 1)[0]
 
-    addresses = []
     if ipv4:
-        addresses.append(f"{mask_ipv4(ipv4)}:{port}")
+        return f"{mask_ipv4(ipv4)}:{port}"
     if ipv6:
-        addresses.append(f"{mask_ipv6(ipv6)}:{port}")
-
-    if not addresses:
-        addresses.append(f"{mask_hostname(host or '?')}:{port}")
-
-    return "  ·  ".join(addresses)
+        return f"{mask_ipv6(ipv6)}:{port}"
+    return f"{mask_hostname(host or '?')}:{port}"
