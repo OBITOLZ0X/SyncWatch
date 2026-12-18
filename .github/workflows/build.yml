@@ -26,7 +26,10 @@ jobs:
             artifact: SyncWatch-Windows
             ext: .zip
           - os: linux
-            runner: ubuntu-latest
+            # Pin an older LTS runner: ubuntu-latest now bundles a newer glibc,
+            # and PyInstaller collects system shared libraries (glib, etc.) that
+            # then refuse to load on common user distros (Ubuntu 24.04, Debian 12).
+            runner: ubuntu-22.04
             arch: x86_64
             python: "3.11"
             artifact: SyncWatch-Linux

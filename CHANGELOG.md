@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Regular users now get the official public servers out of the box again: the client defaults to the official `syncwatch_servers.json` list (including the public Cloudflare Worker server) when no custom repository is configured, and the official server list was restored to the repository
 - Settings → SERVER LIST SOURCE is now optional: leave it blank to use the official server list, or enter your own repository/branch/path only when self-hosting
+- Linux release builds are now made on Ubuntu 22.04 so the bundled libraries do not require a newer glibc than common distributions (Ubuntu 22.04/24.04, Debian 12) provide
 
 ### Changed
 - Self-hosters can still override the client server-list source with their own GitHub repository, branch, and JSON path (or `SYNCWATCH_SERVERS_REPO` / `SYNCWATCH_SERVERS_BRANCH` / `SYNCWATCH_SERVERS_PATH`)
