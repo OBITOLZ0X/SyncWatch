@@ -1,13 +1,22 @@
-"""
-SyncWatch - Display helpers for public server addresses.
+"""SyncWatch - Display helpers for public server addresses.
 
-Server cards never show a raw hostname.  Each address is reduced to one
-partially masked IP (IPv4 preferred, IPv6 as fallback) followed by the
-port, for example::
+Server cards never show a raw hostname.  Hostname-based servers (such as
+Cloudflare Workers) are reduced to a masked hostname label followed by the
+port, using the distinctive part of the hostname after any leading generic
+``syncwatch`` label, for example::
+
+    Syncwatch.na.....:443
+    Syncwatch.ap.....:443
+    Syncwatch.an.....:443
+
+Servers published directly as IP addresses fall back to one partially masked
+IP (IPv4 preferred, IPv6 as fallback), for example::
 
     104.21.***.***:443
 """
 import socket
+
+_HOSTNAME_DOTS = "." * 5
 
 
 def _is_ipv4(value: str) -> bool:
@@ -41,11 +50,50 @@ def mask_ipv6(ip: str) -> str:
 
 
 def mask_hostname(host: str) -> str:
-    """Mask a hostname, keeping the first label and two letters of the next."""
-    labels = host.split(".")
+    """Return a compact masked label for a hostname.
+
+    For ``syncwatch.*`` hostnames the leading generic ``syncwatch`` label is
+    kept as a brand prefix and two letters are shown from the first
+    distinctive label.  This keeps the official workers distinguishable:
+
+        syncwatch.anyalzbot.workers.dev      -> Syncwatch.an.....
+        syncwatch.syncwatch-na.workers.dev   -> Syncwatch.na.....
+        syncwatch.syncwatch-apac.workers.dev -> Syncwatch.ap.....
+    """
+    labels = [label for label in host.strip(".").lower().split(".") if label]
+    if not labels:
+        return f"?{_HOSTNAME_DOTS}"
+
+    if labels[0] == "syncwatch" and len(labels) > 1:
+        distinctive = next(
+            (label for label in labels[1:] if label and label != "syncwatch"),
+            "",
+        )
+        if distinctive.startswith("syncwatch-"):
+            distinctive = distinctive[len("syncwatch-"):]
+        if distinctive:
+            return f"Syncwatch.{distinctive[:2]}{_HOSTNAME_DOTS}"
+
     if len(labels) >= 2 and labels[1]:
-        return f"{labels[0]}.{labels[1][:2]}{'.' * 16}"
-    return f"{host[:12]}{'.' * 16}"
+        return f"{labels[0]}.{labels[1][:2]}{_HOSTNAME_DOTS}"
+    return f"{labels[0][:12]}{_HOSTNAME_DOTS}"
+
+
+def _extract_url_host(url: str) -> str:
+    """Extract the bare host (without scheme, port, path, or brackets)."""
+    text = (url or "").strip()
+    if not text:
+        return ""
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    text = text.split("/", 1)[0].split("?", 1)[0]
+    if text.startswith("["):
+        return text[1:].split("]", 1)[0]
+    if text.count(":") == 1:
+        host_part, port_part = text.rsplit(":", 1)
+        if port_part.isdigit():
+            text = host_part
+    return text
 
 
 def resolve_host_ips(host: str, port: int = 443) -> tuple:
@@ -81,33 +129,34 @@ def resolve_host_ips(host: str, port: int = 443) -> tuple:
 
 
 def server_display_addr(server_data: dict) -> str:
-    """Return one masked IP address followed by the server port.
+    """Return one masked address label followed by the server port.
 
-    IPv4 is preferred; IPv6 is used only when no IPv4 address is available.
-    When both are missing, the raw ``host`` is used if it already is an IP
-    address; otherwise a masked hostname is shown as a last resort.
+    Hostname-based endpoints are shown as a masked hostname so servers behind
+    a shared anycast/CDN provider (such as Cloudflare Workers) remain
+    distinguishable.  IP-based endpoints keep the masked IPv4-first,
+    IPv6-fallback format.
     """
     port = server_data.get("port", 8765)
+    host = str(server_data.get("host") or "").strip()
+    url_host = _extract_url_host(str(server_data.get("url") or ""))
+
+    for candidate in (url_host, host):
+        if candidate and not _is_ipv4(candidate) and not _is_ipv6(candidate):
+            return f"{mask_hostname(candidate)}:{port}"
+
     ipv4 = str(server_data.get("ipv4") or "")
     ipv6 = str(server_data.get("ipv6") or "")
-    host = str(server_data.get("host") or "")
-
-    if not host:
-        url = str(server_data.get("url") or "")
-        if "://" in url:
-            host = url.split("://", 1)[1].split("/", 1)[0]
-            if host.startswith("["):
-                host = host[1:].split("]", 1)[0]
-            elif host.count(":") == 1:
-                host = host.split(":", 1)[0]
-
     if not ipv4 and _is_ipv4(host):
         ipv4 = host
     if not ipv6 and _is_ipv6(host):
         ipv6 = host.split("%", 1)[0]
+    if not ipv4 and _is_ipv4(url_host):
+        ipv4 = url_host
+    if not ipv6 and _is_ipv6(url_host):
+        ipv6 = url_host.split("%", 1)[0]
 
     if ipv4:
         return f"{mask_ipv4(ipv4)}:{port}"
     if ipv6:
         return f"{mask_ipv6(ipv6)}:{port}"
-    return f"{mask_hostname(host or '?')}:{port}"
+    return f"{mask_hostname(host or url_host or '?')}:{port}"

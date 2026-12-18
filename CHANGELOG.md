@@ -5,6 +5,12 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.2] - 2026-12-18
+
+### Changed
+- Server cards now show a masked hostname label for hostname-based servers instead of the shared provider IP, so Cloudflare Worker servers are distinguishable: `Syncwatch.an.....:443`, `Syncwatch.na.....:443`, and `Syncwatch.ap.....:443`
+- IP-based servers keep the existing masked IPv4-first (IPv6 fallback) display, and all displays still include the server port
+
 ## [2.2.1] - 2026-12-18
 
 ### Fixed
