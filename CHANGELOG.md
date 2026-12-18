@@ -5,6 +5,34 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0] - 2026-12-18
+
+### Added
+- Obsidian Emerald redesign of the main window and room window: near-black neutral surfaces with an emerald accent (plus copper, mono, and rose accent themes), amber host accent, and coral error states; the light theme is retained
+- Sidebar navigation in the main window (Host / Join / Settings) with brand mark, Best Server card, and command palette button
+- Modern server cards with country badge, masked address, live ping, quality tag, rooms pill, favorite star, and ping sparkline; labels elide and secondary details collapse responsively so cards never clip at narrow widths
+- Best Server banner and sidebar card computed locally from existing scan results
+- Favorites filter, server search, and recently used servers / join tokens saved in the existing local settings file
+- Command palette (`Ctrl+K`) for jumping to pages, servers, and room actions, plus a keyboard shortcuts overlay (`F1`) in the main window and room window
+- Room top bar with host/guest pill, connection pill, invite button, and token/password share row with copy and show/hide controls
+- Invite sheet with a real, scannable QR code (local byte-mode encoder, EC level M, versions 1–10), copyable token/password, and share text
+- Participants panel with a Sync Health card (drift, RTT, clock offset, timeline seq/protocol, quality state) fed only by existing telemetry and local drift checks
+- Chat / Activity tabs with a local-only activity feed (joins, ready changes, host changes, play/pause/seek, file loads, errors) and toast notifications
+- Drag-and-drop media loading anywhere in the room window with a full-window drop overlay
+- Appearance settings: dark/light theme, four accent themes, compact mode, reduced motion, and shortcuts reference
+- Session summary dialog shown after leaving a room (duration, average/max drift, disconnects, users, ready toggles, protocol, message counts), computed locally
+- Short motion: fades, hover lifts, toast slide-ins, and pulses, automatically disabled by Reduced Motion
+
+### Changed
+- `ui/styles.py` rebuilt around theme/accent tokens with QSS for sidebar, server cards, room panels, dialogs, palette, invite QR, toasts, drop overlay, and compact mode; all legacy palette constants remain importable
+- `ui/widgets.py` extended with reusable local components (LocalStore, ToastManager, ElidedLabel, SparklineWidget, SyncHealthPanel, QR encoder + InviteDialog, CommandPalette, ShortcutsOverlay, SessionSummaryDialog)
+- `ui/main_window.py` and `ui/room_window.py` rebuilt on the new components while preserving every existing flow and handler (host/join/settings, room lifecycle, v1/v2 timeline sync, chat, permissions, kick, host transfer)
+- Room window keeps its fade-out and cross-dissolve lifecycle; the session summary is emitted before `closed`
+
+### Compatibility
+- No protocol, Worker, or server changes: `server/server.py` and `server host/server.py` remain byte-identical, and no new server requests are introduced
+- Legacy servers/clients and the v1 fallback path are unchanged; the existing INI settings file is reused for UI preferences
+
 ## [2.3.1] - 2026-12-18
 
 ### Fixed

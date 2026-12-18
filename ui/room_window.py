@@ -1,6 +1,7 @@
 """
-SyncWatch - Room session window.
+SyncWatch - Room session window (Obsidian Emerald UI).
 """
+import html
 import os
 import re
 import logging
@@ -19,9 +20,16 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate, QStyle, QGraphicsOpacityEffect,
 )
 from PySide6.QtCore import Qt, Signal, QTimer, QSize, QRect, QModelIndex, QUrl, QPropertyAnimation, QEasingCurve
-from PySide6.QtGui import QFont, QColor, QTextCursor, QPen, QMovie, QTextDocument, QImage
+from PySide6.QtGui import (
+    QFont, QColor, QTextCursor, QPen, QMovie, QTextDocument, QImage,
+    QKeySequence, QShortcut,
+)
 
 from . import styles
+from .widgets import (
+    LocalStore, ToastManager, SyncHealthPanel, InviteDialog,
+    ShortcutsOverlay, fade_in, pulse,
+)
 from core.paths import get_gif_cache_dir
 
 log = logging.getLogger(__name__)
@@ -138,6 +146,7 @@ class RoomWindow(QWidget):
 
     closed = Signal()
     about_to_close = Signal()  # Emitted BEFORE fade — MainWindow should start showing immediately
+    session_ended = Signal(dict)  # Final local-only session summary
     _gif_ready = Signal(str, str, str)  # local_path, username, gif_url
 
     def __init__(
@@ -162,6 +171,29 @@ class RoomWindow(QWidget):
         self._public_url = public_url
         self._share_info = share_info
         self._features_enabled = features_enabled
+
+        # ── Local-only UI state (no extra server traffic) ──
+        self._local_store = LocalStore()
+        self._compact = self._local_store.compact_mode()
+        self._toast_manager = None
+        self._health_panel = None
+        self._pending_file = None
+        self._invite_dialog = None
+        self._right_tab = 0
+        self._activity_entries: list = []
+        self._last_activity_text = ""
+        self._last_activity_ts = 0.0
+        self._session_started_at = time.monotonic()
+        self._session_disconnects = 0
+        self._session_drift_samples: list = []
+        self._session_max_drift = 0.0
+        self._session_ready_toggles = 0
+        self._session_max_users = 0
+        self._session_summary = None
+        self._fading_out = False
+        self._torn_down = False
+        self._closed_emitted = False
+        self._session_ended_emitted = False
 
         self._users: dict = {}
         self._is_ready = False
@@ -229,12 +261,19 @@ class RoomWindow(QWidget):
         self._build_ui()
         self._wire_signals()
         self._refresh_ready_btn()
+        self._refresh_host_pill()
+        self._set_connection_pill(self._client_connected())
+        self._set_right_tab(0)
+        self._update_ready_all_btn()
+        self._update_chat_muted_ui()
+        self._update_telemetry_tooltip()
 
     # ══════════════════════════════════════════════════════
     #  UI
     # ══════════════════════════════════════════════════════
 
     def _build_ui(self):
+        self.setProperty("compact", bool(self._compact))
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -242,77 +281,131 @@ class RoomWindow(QWidget):
         # ── Top bar ──
         top = QFrame()
         top.setObjectName("topBar")
-        top_lay = QHBoxLayout(top)
+        top_lay = QVBoxLayout(top)
         top_lay.setContentsMargins(16, 10, 16, 10)
-        top_lay.setSpacing(10)
+        top_lay.setSpacing(8)
+
+        head_row = QHBoxLayout()
+        head_row.setSpacing(10)
+
+        brand_mark = QLabel("S")
+        brand_mark.setObjectName("brandMark")
+        brand_mark.setFixedSize(30, 30)
+        brand_mark.setAlignment(Qt.AlignCenter)
+        head_row.addWidget(brand_mark)
 
         self._room_lbl = QLabel(self._room_name)
-        self._room_lbl.setFont(QFont("Segoe UI", 13, QFont.Bold))
-        self._room_lbl.setStyleSheet(f"color: {styles.YELLOW};")
-        top_lay.addWidget(self._room_lbl)
+        self._room_lbl.setObjectName("roomTitle")
+        head_row.addWidget(self._room_lbl)
 
-        # Token display (host always sees it; others only if share_info enabled)
-        show_token = self._public_url and (self._is_host or self._share_info)
-        if show_token:
-            self.token_display = QLineEdit(self._public_url)
-            self.token_display.setReadOnly(True)
-            self.token_display.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            top_lay.addWidget(self.token_display)
+        self._host_pill = QLabel("HOST" if self._is_host else "GUEST")
+        self._host_pill.setObjectName("hostPill" if self._is_host else "guestPill")
+        head_row.addWidget(self._host_pill)
 
-            btn_copy_token = QPushButton("Copy Token")
-            btn_copy_token.setObjectName("accentBtn")
-            btn_copy_token.setCursor(Qt.PointingHandCursor)
-            btn_copy_token.clicked.connect(self._copy_token)
-            top_lay.addWidget(btn_copy_token)
+        self._conn_pill = QLabel("\u25CF Offline")
+        self._conn_pill.setObjectName("offlinePill")
+        head_row.addWidget(self._conn_pill)
+        head_row.addStretch(1)
 
-        # Password display (host always sees it; others only if share_info enabled)
-        show_pw = self._password and (self._is_host or self._share_info)
-        if show_pw:
-            pw_lbl = QLabel("Password")
-            pw_lbl.setObjectName("fieldLabel")
-            top_lay.addWidget(pw_lbl)
+        self._invite_btn = QPushButton("\u2709  Invite")
+        self._invite_btn.setObjectName("inviteBtn")
+        self._invite_btn.setCursor(Qt.PointingHandCursor)
+        self._invite_btn.setToolTip("Invite people with a QR code and copyable text (Ctrl+I)")
+        self._invite_btn.clicked.connect(self._open_invite_dialog)
+        head_row.addWidget(self._invite_btn)
 
-            self.pw_display = QLineEdit(self._password)
-            self.pw_display.setReadOnly(True)
-            self.pw_display.setEchoMode(QLineEdit.Password)
-            self.pw_display.setFixedWidth(90)
-            top_lay.addWidget(self.pw_display)
+        self._shortcuts_btn = QPushButton("?")
+        self._shortcuts_btn.setObjectName("iconBtn")
+        self._shortcuts_btn.setCursor(Qt.PointingHandCursor)
+        self._shortcuts_btn.setFixedSize(30, 30)
+        self._shortcuts_btn.setToolTip("Keyboard shortcuts (F1)")
+        self._shortcuts_btn.setFont(QFont("Segoe UI", 12, QFont.Bold))
+        self._shortcuts_btn.clicked.connect(self._open_shortcuts)
+        head_row.addWidget(self._shortcuts_btn)
+        top_lay.addLayout(head_row)
 
-            btn_copy_pw = QPushButton("Copy")
-            btn_copy_pw.setObjectName("accentBtn")
-            btn_copy_pw.setCursor(Qt.PointingHandCursor)
-            btn_copy_pw.clicked.connect(self._copy_password)
-            top_lay.addWidget(btn_copy_pw)
+        # Share row: token + password (host always sees; guests only if share_info)
+        show_token = bool(self._public_url) and (self._is_host or self._share_info)
+        show_pw = bool(self._password) and (self._is_host or self._share_info)
 
-            self._pw_btn = QPushButton("Show")
-            self._pw_btn.setObjectName("readyBtn")
-            self._pw_btn.setFixedWidth(100)
-            self._pw_btn.setFixedHeight(38)
-            self._pw_btn.setCursor(Qt.PointingHandCursor)
-            self._pw_btn.clicked.connect(self._toggle_password_visibility)
-            top_lay.addWidget(self._pw_btn)
+        self._share_bar = QWidget()
+        self._share_bar.setObjectName("shareBar")
+        self._share_bar.setStyleSheet(
+            "QWidget#shareBar { background: transparent; border: none; }"
+        )
+        share_lay = QHBoxLayout(self._share_bar)
+        share_lay.setContentsMargins(0, 0, 0, 0)
+        share_lay.setSpacing(8)
 
-        if not show_token:
-            spacer = QWidget()
-            spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            top_lay.addWidget(spacer)
+        self._token_lbl = QLabel("TOKEN")
+        self._token_lbl.setObjectName("tinyLabel")
+        share_lay.addWidget(self._token_lbl)
 
+        self.token_display = QLineEdit(self._public_url)
+        self.token_display.setReadOnly(True)
+        self.token_display.setAcceptDrops(False)
+        self.token_display.setFont(QFont("Cascadia Mono", 9))
+        self.token_display.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.token_display.setMinimumHeight(34)
+        self.token_display.setToolTip("Room join token")
+        share_lay.addWidget(self.token_display, stretch=1)
+
+        self._copy_token_btn = QPushButton("Copy Token")
+        self._copy_token_btn.setObjectName("plainBtn")
+        self._copy_token_btn.setCursor(Qt.PointingHandCursor)
+        self._copy_token_btn.setToolTip("Copy the room token to the clipboard (Ctrl+Shift+C)")
+        self._copy_token_btn.clicked.connect(self._copy_token)
+        share_lay.addWidget(self._copy_token_btn)
+
+        self._pw_lbl = QLabel("PASSWORD")
+        self._pw_lbl.setObjectName("tinyLabel")
+        share_lay.addWidget(self._pw_lbl)
+
+        self.pw_display = QLineEdit(self._password)
+        self.pw_display.setReadOnly(True)
+        self.pw_display.setAcceptDrops(False)
+        self.pw_display.setEchoMode(QLineEdit.Password)
+        self.pw_display.setFixedWidth(96)
+        self.pw_display.setMinimumHeight(34)
+        share_lay.addWidget(self.pw_display)
+
+        self._copy_pw_btn = QPushButton("Copy")
+        self._copy_pw_btn.setObjectName("plainBtn")
+        self._copy_pw_btn.setCursor(Qt.PointingHandCursor)
+        self._copy_pw_btn.setToolTip("Copy the room password")
+        self._copy_pw_btn.clicked.connect(self._copy_password)
+        share_lay.addWidget(self._copy_pw_btn)
+
+        self._pw_btn = QPushButton("Show")
+        self._pw_btn.setObjectName("plainBtn")
+        self._pw_btn.setFixedSize(68, 34)
+        self._pw_btn.setCursor(Qt.PointingHandCursor)
+        self._pw_btn.clicked.connect(self._toggle_password_visibility)
+        share_lay.addWidget(self._pw_btn)
+
+        self._share_bar.setVisible(show_token or show_pw)
+        self._set_token_visible(show_token)
+        self._set_password_visible(show_pw)
+        self._share_bar.setVisible(show_token or show_pw)
+        top_lay.addWidget(self._share_bar)
         root.addWidget(top)
 
         # ── Splitter ──
         splitter = QSplitter(Qt.Horizontal)
         splitter.setHandleWidth(1)
+        splitter.setChildrenCollapsible(False)
 
-        # ── Left panel ──
-        left = QWidget()
+        # ── Left panel (participants + sync health) ──
+        left = QFrame()
+        left.setObjectName("usersPanel")
+        self._users_panel = left
         left_lay = QVBoxLayout(left)
-        left_lay.setContentsMargins(12, 12, 4, 12)
+        left_lay.setContentsMargins(14, 12, 14, 14)
         left_lay.setSpacing(10)
 
-        # Users header row: label + ready status
         users_header = QHBoxLayout()
         users_header.setSpacing(8)
-        users_lbl = QLabel("Users")
+        users_lbl = QLabel("Participants")
         users_lbl.setObjectName("sectionLabel")
         users_header.addWidget(users_lbl)
         users_header.addStretch()
@@ -323,26 +416,52 @@ class RoomWindow(QWidget):
         users_header.addWidget(self.status_label)
         left_lay.addLayout(users_header)
 
+        self._ready_all_btn = QPushButton("Ready All")
+        self._ready_all_btn.setObjectName("accentBtn")
+        self._ready_all_btn.setCursor(Qt.PointingHandCursor)
+        self._ready_all_btn.setFixedHeight(30)
+        self._ready_all_btn.setToolTip("Toggle Ready for every participant")
+        self._ready_all_btn.clicked.connect(self._toggle_ready_all)
+        self._ready_all_btn.setVisible(self._is_host)
+        left_lay.addWidget(self._ready_all_btn)
+
         self.user_list = QListWidget()
+        self.user_list.setAcceptDrops(False)
         self.user_list.setItemDelegate(_UserItemDelegate(self.user_list))
         self.user_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.user_list.customContextMenuRequested.connect(self._user_context_menu)
-        self.user_list.setMinimumWidth(230)
+        self.user_list.setMinimumWidth(190 if self._compact else 230)
+        self.user_list.setMouseTracking(True)
         left_lay.addWidget(self.user_list, stretch=1)
 
+        self._health_panel = SyncHealthPanel()
+        left_lay.addWidget(self._health_panel)
         splitter.addWidget(left)
 
-        # ── Right panel (chat) ──
-        right = QWidget()
+        # ── Right panel (chat / activity) ──
+        right = QFrame()
+        right.setObjectName("chatPanel")
+        self._chat_panel = right
         right_lay = QVBoxLayout(right)
-        right_lay.setContentsMargins(4, 12, 12, 12)
+        right_lay.setContentsMargins(14, 12, 14, 14)
         right_lay.setSpacing(10)
 
         chat_header = QHBoxLayout()
-        chat_header.setSpacing(8)
-        chat_lbl = QLabel("Chat")
-        chat_lbl.setObjectName("sectionLabel")
-        chat_header.addWidget(chat_lbl)
+        chat_header.setSpacing(6)
+
+        self._chat_tab_btn = QPushButton("Chat")
+        self._chat_tab_btn.setObjectName("tabBtnActive")
+        self._chat_tab_btn.setCursor(Qt.PointingHandCursor)
+        self._chat_tab_btn.setToolTip("Room chat (Ctrl+1)")
+        self._chat_tab_btn.clicked.connect(lambda: self._set_right_tab(0))
+        chat_header.addWidget(self._chat_tab_btn)
+
+        self._activity_tab_btn = QPushButton("Activity")
+        self._activity_tab_btn.setObjectName("tabBtn")
+        self._activity_tab_btn.setCursor(Qt.PointingHandCursor)
+        self._activity_tab_btn.setToolTip("Session activity feed (Ctrl+2)")
+        self._activity_tab_btn.clicked.connect(lambda: self._set_right_tab(1))
+        chat_header.addWidget(self._activity_tab_btn)
         chat_header.addStretch()
 
         # Host-only buttons (always created but visibility controlled by _is_host)
@@ -354,20 +473,36 @@ class RoomWindow(QWidget):
         self._mute_btn.clicked.connect(self._toggle_mute_chat)
         self._mute_btn.setVisible(self._is_host)
         chat_header.addWidget(self._mute_btn)
-
         right_lay.addLayout(chat_header)
 
         self.chat_box = QTextEdit()
+        self.chat_box.setObjectName("chatBox")
         self.chat_box.setReadOnly(True)
+        self.chat_box.setAcceptDrops(False)
         self.chat_box.setFont(QFont("Consolas", 10))
         right_lay.addWidget(self.chat_box, stretch=1)
 
-        input_row = QHBoxLayout()
+        self.activity_box = QTextEdit()
+        self.activity_box.setObjectName("activityBox")
+        self.activity_box.setReadOnly(True)
+        self.activity_box.setAcceptDrops(False)
+        self.activity_box.setFont(QFont("Segoe UI", 10))
+        self.activity_box.setVisible(False)
+        right_lay.addWidget(self.activity_box, stretch=1)
+
+        self._chat_input_bar = QWidget()
+        self._chat_input_bar.setObjectName("shareBar")
+        self._chat_input_bar.setStyleSheet(
+            "QWidget#shareBar { background: transparent; border: none; }"
+        )
+        input_row = QHBoxLayout(self._chat_input_bar)
+        input_row.setContentsMargins(0, 0, 0, 0)
         input_row.setSpacing(8)
         self.chat_input = QLineEdit()
         self.chat_input.setPlaceholderText("Type a message\u2026")
+        self.chat_input.setAcceptDrops(False)
         self.chat_input.returnPressed.connect(self._send_chat)
-        input_row.addWidget(self.chat_input)
+        input_row.addWidget(self.chat_input, stretch=1)
 
         btn_send = QPushButton("Send")
         btn_send.setObjectName("accentBtn")
@@ -375,12 +510,12 @@ class RoomWindow(QWidget):
         btn_send.clicked.connect(self._send_chat)
         btn_send.setFixedWidth(72)
         input_row.addWidget(btn_send)
-
-        right_lay.addLayout(input_row)
+        right_lay.addWidget(self._chat_input_bar)
 
         splitter.addWidget(right)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 2)
+        splitter.setSizes([330, 770])
 
         root.addWidget(splitter, stretch=1)
 
@@ -389,15 +524,22 @@ class RoomWindow(QWidget):
         bottom.setObjectName("bottomBar")
         bot = QHBoxLayout(bottom)
         bot.setContentsMargins(20, 10, 20, 10)
-        bot.setSpacing(14)
+        bot.setSpacing(12)
 
         self.file_label = QLabel("No file loaded")
         self.file_label.setObjectName("infoLabel")
         self.file_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         bot.addWidget(self.file_label)
 
+        self._drop_hint = QLabel("Drop a file anywhere to load")
+        self._drop_hint.setObjectName("tinyLabel")
+        self._drop_hint.setVisible(not self._compact)
+        bot.addWidget(self._drop_hint)
+
         btn_load = QPushButton("Load File")
+        btn_load.setObjectName("plainBtn")
         btn_load.setCursor(Qt.PointingHandCursor)
+        btn_load.setToolTip("Load a media file (Ctrl+L)")
         btn_load.clicked.connect(self._load_file)
         bot.addWidget(btn_load)
 
@@ -409,6 +551,32 @@ class RoomWindow(QWidget):
         bot.addWidget(self.btn_ready)
 
         root.addWidget(bottom)
+
+        # ── Drag & drop overlay ──
+        self._drop_overlay = QFrame(self)
+        self._drop_overlay.setObjectName("dropOverlay")
+        self._drop_overlay.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        drop_lay = QVBoxLayout(self._drop_overlay)
+        drop_lay.setAlignment(Qt.AlignCenter)
+        drop_lay.setSpacing(6)
+        self._drop_icon = QLabel("\u21E9")
+        self._drop_icon.setFont(QFont("Segoe UI", 34, QFont.Bold))
+        self._drop_icon.setAlignment(Qt.AlignCenter)
+        self._drop_icon.setStyleSheet(f"color: {styles.ACCENT};")
+        drop_lay.addWidget(self._drop_icon)
+        self._drop_title = QLabel("Drop to load media")
+        self._drop_title.setFont(QFont("Segoe UI", 16, QFont.Bold))
+        self._drop_title.setAlignment(Qt.AlignCenter)
+        self._drop_title.setStyleSheet(f"color: {styles.TEXT};")
+        drop_lay.addWidget(self._drop_title)
+        drop_sub = QLabel("Release anywhere in this window")
+        drop_sub.setObjectName("mutedLabel")
+        drop_sub.setAlignment(Qt.AlignCenter)
+        drop_lay.addWidget(drop_sub)
+        self._drop_overlay.setVisible(False)
+
+        self._toast_manager = ToastManager(self)
+        self.setAcceptDrops(True)
 
     # ══════════════════════════════════════════════════════
     #  SIGNAL WIRING
@@ -439,6 +607,351 @@ class RoomWindow(QWidget):
         v.vlc_closed.connect(self._on_vlc_closed)
         v.vlc_ready.connect(self._on_vlc_ready)
         self._gif_ready.connect(self._on_gif_downloaded)
+        self._wire_room_shortcuts()
+
+    # ══════════════════════════════════════════════════════
+    #  MODERN UI HELPERS (local only)
+    # ══════════════════════════════════════════════════════
+
+    def _wire_room_shortcuts(self):
+        def bind(seq, slot):
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.setContext(Qt.WindowShortcut)
+            sc.activated.connect(slot)
+            return sc
+
+        self._shortcut_refs = [
+            bind("F1", self._open_shortcuts),
+            bind("Ctrl+I", self._open_invite_dialog),
+            bind("Ctrl+L", self._load_file),
+            bind("Ctrl+R", self._toggle_ready),
+            bind("Ctrl+1", lambda: self._set_right_tab(0)),
+            bind("Ctrl+2", lambda: self._set_right_tab(1)),
+            bind("Ctrl+Shift+C", self._copy_token),
+        ]
+
+    def _shortcuts_list(self):
+        return [
+            ("Ctrl + I", "Open the invite sheet (QR code + copy)"),
+            ("Ctrl + L", "Load a media file"),
+            ("Ctrl + R", "Toggle Ready"),
+            ("Ctrl + 1 / 2", "Switch between Chat and Activity"),
+            ("Ctrl + Shift + C", "Copy the room token"),
+            ("F1", "Show this keyboard shortcuts sheet"),
+            ("Ctrl + K", "Open the command palette (main window)"),
+            ("Esc", "Close dialogs and overlays"),
+        ]
+
+    def _open_shortcuts(self):
+        try:
+            ShortcutsOverlay(self, self._shortcuts_list(), "Room Shortcuts").exec()
+        except Exception as exc:
+            log.debug("Room shortcuts overlay failed: %s", exc)
+
+    def _open_invite_dialog(self):
+        show_token = bool(self._public_url) and (self._is_host or self._share_info)
+        if not show_token:
+            self._toast("No invite token to share.", "info", 1600)
+            return
+        try:
+            dlg = InviteDialog(
+                self,
+                token=self._public_url,
+                password=self._password if (self._is_host or self._share_info) else "",
+                room_name=self._room_name,
+                share_info=self._share_info,
+            )
+            self._invite_dialog = dlg
+            dlg.exec()
+        except Exception as exc:
+            log.debug("Invite dialog failed: %s", exc)
+
+    def _set_token_visible(self, visible: bool):
+        visible = bool(visible)
+        for w in (
+            getattr(self, "_token_lbl", None),
+            getattr(self, "token_display", None),
+            getattr(self, "_copy_token_btn", None),
+            getattr(self, "_invite_btn", None),
+        ):
+            if w is not None:
+                w.setVisible(visible)
+        bar = getattr(self, "_share_bar", None)
+        if bar is not None and visible:
+            bar.setVisible(True)
+
+    def _set_password_visible(self, visible: bool):
+        visible = bool(visible)
+        for w in (
+            getattr(self, "_pw_lbl", None),
+            getattr(self, "pw_display", None),
+            getattr(self, "_copy_pw_btn", None),
+            getattr(self, "_pw_btn", None),
+        ):
+            if w is not None:
+                w.setVisible(visible)
+        bar = getattr(self, "_share_bar", None)
+        if bar is not None and visible:
+            bar.setVisible(True)
+
+    def _toast(self, message: str, kind: str = "info",
+               duration: int = 2200, title: str | None = None):
+        if kind == "warn":
+            kind = "warning"
+        try:
+            if self._toast_manager is not None:
+                return self._toast_manager.show(message, kind, duration, title)
+        except Exception:
+            pass
+        return None
+
+    def _log_activity(self, text: str, kind: str = "info", *,
+                      toast: bool = False, toast_kind: str | None = None,
+                      duration: int = 2000, title: str | None = None):
+        """Append a local-only entry to the activity feed (never sent)."""
+        if not text:
+            return
+        kind = (kind or "info").lower()
+        now = time.monotonic()
+        if (
+            text == self._last_activity_text
+            and (now - self._last_activity_ts) < 1.2
+        ):
+            return
+        self._last_activity_text = text
+        self._last_activity_ts = now
+        ts = datetime.now().strftime("%H:%M")
+        self._activity_entries.append((ts, text, kind))
+        if len(self._activity_entries) > 200:
+            self._activity_entries = self._activity_entries[-200:]
+        try:
+            self.activity_box.append(self._activity_html(ts, text, kind))
+            self.activity_box.moveCursor(QTextCursor.End)
+        except RuntimeError:
+            pass
+        if toast:
+            self._toast(
+                text, toast_kind or kind, duration, title,
+            )
+
+    @staticmethod
+    def _activity_color(kind: str) -> str:
+        return {
+            "info": styles.ACCENT,
+            "success": styles.GREEN,
+            "warning": styles.YELLOW,
+            "warn": styles.YELLOW,
+            "error": styles.RED,
+            "file": styles.CYAN,
+        }.get(kind, styles.ACCENT)
+
+    def _activity_html(self, ts: str, text: str, kind: str) -> str:
+        color = self._activity_color(kind)
+        dot = "\u25CF"
+        msg = html.escape(text)
+        return (
+            f'<div style="margin-bottom:4px;">'
+            f'<span style="color:{styles.TEXT_MUTED};">[{ts}]</span> '
+            f'<span style="color:{color};">{dot}</span> '
+            f'<span style="color:{styles.TEXT};">{msg}</span>'
+            f'</div>'
+        )
+
+    def _render_activity_feed(self):
+        box = getattr(self, "activity_box", None)
+        if box is None:
+            return
+        try:
+            box.clear()
+            for ts, text, kind in self._activity_entries:
+                box.append(self._activity_html(ts, text, kind))
+            box.moveCursor(QTextCursor.End)
+        except RuntimeError:
+            pass
+
+    def _set_right_tab(self, index: int):
+        index = 0 if index == 0 else 1
+        self._right_tab = index
+        try:
+            self.chat_box.setVisible(index == 0)
+            self._chat_input_bar.setVisible(index == 0)
+            self.activity_box.setVisible(index == 1)
+            for btn, active in (
+                (self._chat_tab_btn, index == 0),
+                (self._activity_tab_btn, index == 1),
+            ):
+                btn.setObjectName("tabBtnActive" if active else "tabBtn")
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+            if index == 1:
+                self.activity_box.moveCursor(QTextCursor.End)
+        except RuntimeError:
+            pass
+
+    def _refresh_host_pill(self):
+        pill = getattr(self, "_host_pill", None)
+        if pill is None:
+            return
+        pill.setText("\u2605 HOST" if self._is_host else "GUEST")
+        pill.setObjectName("hostPill" if self._is_host else "guestPill")
+        pill.style().unpolish(pill)
+        pill.style().polish(pill)
+
+    def _set_connection_pill(self, connected: bool):
+        pill = getattr(self, "_conn_pill", None)
+        if pill is None:
+            return
+        pill.setText("\u25CF Connected" if connected else "\u25CF Offline")
+        pill.setObjectName("onlinePill" if connected else "offlinePill")
+        pill.style().unpolish(pill)
+        pill.style().polish(pill)
+
+    def _client_connected(self) -> bool:
+        fn = getattr(self._client, "is_connected", None)
+        try:
+            if callable(fn):
+                return bool(fn())
+            if isinstance(fn, bool):
+                return fn
+        except Exception:
+            pass
+        return False
+
+    def _refresh_health_panel(self, snap: dict | None = None, drift=None):
+        panel = getattr(self, "_health_panel", None)
+        if panel is None:
+            return
+        if snap is None:
+            snap_fn = getattr(self._client, "telemetry_snapshot", None)
+            try:
+                snap = snap_fn() if callable(snap_fn) else {}
+            except Exception:
+                snap = {}
+        if not isinstance(snap, dict):
+            snap = {}
+        if drift is None and self._vlc.connected and self._file_loaded and self._is_v2_timeline():
+            try:
+                drift = self._vlc.position - self._timeline_target_ms()
+            except Exception:
+                drift = None
+        try:
+            panel.set_metrics(
+                drift=drift,
+                rtt=float(snap.get("rtt_ms", 0.0) or 0.0),
+                offset=float(snap.get("clock_offset_ms", 0.0) or 0.0),
+                seq=int(self._timeline_seq or 0),
+                paused=bool(self._timeline_paused),
+                proto=int(snap.get("proto", 2 if self._is_v2_timeline() else 1) or 1),
+                connected=self._client_connected(),
+            )
+        except Exception:
+            pass
+
+    def set_compact_mode(self, enabled: bool):
+        self._compact = bool(enabled)
+        self.setProperty("compact", self._compact)
+        self.setStyleSheet(styles.get_style())
+        try:
+            self.user_list.setMinimumWidth(190 if self._compact else 230)
+            if hasattr(self, "_drop_hint"):
+                self._drop_hint.setVisible(not self._compact)
+        except RuntimeError:
+            pass
+        self._set_right_tab(getattr(self, "_right_tab", 0))
+        self._refresh_host_pill()
+        self._refresh_ready_btn()
+        self._update_ready_all_btn()
+        self._refresh_all_activity_ui()
+
+    def _refresh_all_activity_ui(self):
+        self._render_activity_feed()
+
+    # ── Drag & drop media loading ─────────────────────────
+
+    def _show_drop_overlay(self):
+        ov = getattr(self, "_drop_overlay", None)
+        if ov is None:
+            return
+        self._position_drop_overlay()
+        ov.setVisible(True)
+        ov.raise_()
+
+    def _hide_drop_overlay(self):
+        ov = getattr(self, "_drop_overlay", None)
+        if ov is not None:
+            ov.setVisible(False)
+
+    def _position_drop_overlay(self):
+        ov = getattr(self, "_drop_overlay", None)
+        if ov is None:
+            return
+        ov.setGeometry(self.rect().adjusted(18, 78, -18, -70))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._position_drop_overlay()
+
+    @staticmethod
+    def _first_local_drop(mime) -> str:
+        try:
+            if mime is None or not mime.hasUrls():
+                return ""
+            for url in mime.urls():
+                if url.isLocalFile():
+                    path = url.toLocalFile()
+                    if path:
+                        return path
+        except Exception:
+            pass
+        return ""
+
+    def dragEnterEvent(self, event):
+        if self._first_local_drop(event.mimeData()):
+            event.acceptProposedAction()
+            self._show_drop_overlay()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        if self._first_local_drop(event.mimeData()):
+            event.acceptProposedAction()
+            if not self._drop_overlay.isVisible():
+                self._show_drop_overlay()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self._hide_drop_overlay()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):
+        self._hide_drop_overlay()
+        path = self._first_local_drop(event.mimeData())
+        if not path:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        self._load_dropped_path(path)
+
+    def _load_dropped_path(self, path: str):
+        if not path or not os.path.isfile(path):
+            self._sys_msg("Dropped file was not found.", styles.RED)
+            self._log_activity("Dropped file was not found", "error", toast=True)
+            return
+        name = os.path.basename(path)
+        if not self._vlc.connected:
+            ok = self._vlc.launch(file_path=path)
+            if not ok:
+                self._sys_msg(
+                    f"Failed to launch {self._player_name}. Check Settings.", styles.RED
+                )
+                self._log_activity(f"Failed to launch {self._player_name}", "error", toast=True)
+                return
+            self._pending_file = path
+            self._log_activity(f"Launching {self._player_name} with {name}", "file", toast=True)
+            return
+        self._log_activity(f"Dropped file: {name}", "file")
+        self._do_load_file(path)
 
     # ══════════════════════════════════════════════════════
     #  PLAYER HANDLERS
@@ -452,6 +965,7 @@ class RoomWindow(QWidget):
 
     def _on_vlc_ready(self):
         self._sys_msg(f"{self._player_name} is ready.", styles.GREEN)
+        self._log_activity(f"{self._player_name} is ready", "info")
         pending = getattr(self, "_pending_file", None)
         if pending:
             self._pending_file = None
@@ -468,10 +982,13 @@ class RoomWindow(QWidget):
             self._client.send_ready(False)
             self._refresh_file_label()
             self._sys_msg(f"Loaded: {name}")
+            self._local_store.add_recent_file(pending)
+            self._log_activity(f"Loaded file: {name}", "file", toast=True, duration=2200)
             self._refresh_osd_state()
 
     def _on_vlc_closed(self):
         self._sys_msg(f"{self._player_name} was closed.", styles.RED)
+        self._log_activity(f"{self._player_name} was closed", "error", toast=True)
         self._file_loaded = False
         self._is_ready = False
         self._all_ready = False
@@ -615,6 +1132,7 @@ class RoomWindow(QWidget):
         self._client.send_file_info(name, size, duration)
         self._refresh_file_label()
         self._sys_msg(f"File changed to: {name}")
+        self._log_activity(f"File changed to: {name}", "file")
         self._vlc.set_paused(True)
         self._refresh_osd_state()
 
@@ -624,13 +1142,20 @@ class RoomWindow(QWidget):
 
     def _on_connected(self):
         self._sys_msg("Connected to server.", styles.GREEN)
+        self._set_connection_pill(True)
+        self._log_activity("Connected to server", "success")
         self._sync_timer.start()
         self._file_label_timer.start()
         self._drift_timer.start()
         self._update_telemetry_tooltip()
 
     def _on_disconnected(self):
+        fading = bool(getattr(self, "_fading_out", False))
         self._sys_msg("Disconnected from server.", styles.RED)
+        if not fading:
+            self._session_disconnects += 1
+            self._set_connection_pill(False)
+            self._log_activity("Disconnected from server", "error", toast=True, toast_kind="error")
         self._sync_timer.stop()
         self._file_label_timer.stop()
         self._drift_timer.stop()
@@ -678,9 +1203,15 @@ class RoomWindow(QWidget):
                     widget.setToolTip(tip)
                 except Exception:
                     pass
+        if getattr(self, "_health_panel", None) is not None:
+            try:
+                self._refresh_health_panel(snap, drift)
+            except Exception:
+                pass
 
     def _on_error(self, msg: str):
         self._sys_msg(f"Error: {msg}", styles.RED)
+        self._log_activity(f"Error: {msg}", "error", toast=True)
 
     def _on_welcome(self, data: dict):
         self._room_name = data.get("room", self._room_name)
@@ -706,14 +1237,19 @@ class RoomWindow(QWidget):
 
         for name, udict in data.get("users", {}).items():
             self._users[name] = udict
+        self._session_max_users = max(self._session_max_users, len(self._users))
         self._all_ready = bool(self._users) and all(
             u.get("is_ready") for u in self._users.values()
         )
 
         self.setWindowTitle(f"SyncWatch \u2014 {self._room_name}")
-        self._room_lbl.setText(f"  {self._room_name}")
+        self._room_lbl.setText(self._room_name)
+        self._refresh_host_pill()
         self._refresh_user_list()
         self._sys_msg(f'Joined room "{self._room_name}" as {self._username}.', styles.GREEN)
+        self._log_activity(
+            f'Joined room "{self._room_name}"', "success", toast=True, duration=2200
+        )
 
         log.info("WELCOME received: room=%s, users=%s",
                  self._room_name, list(self._users.keys()))
@@ -744,6 +1280,7 @@ class RoomWindow(QWidget):
     def _on_user_joined(self, data: dict):
         uname = data.get("username", "")
         self._users[uname] = data.get("user", {})
+        self._session_max_users = max(self._session_max_users, len(self._users))
         # Recalculate all_ready — only false if someone isn't ready
         self._all_ready = all(u.get("is_ready") for u in self._users.values())
         if not self._all_ready:
@@ -753,6 +1290,7 @@ class RoomWindow(QWidget):
             self._enforce_local_pause()
         self._refresh_user_list()
         self._sys_msg(f"{uname} joined the room.")
+        self._log_activity(f"{uname} joined the room", "info")
         log.info("USER_JOINED: %s, total users: %s", uname, list(self._users.keys()))
         if self._vlc.connected:
             self._vlc.show_osd(f"{uname} joined — waiting for them", 6.0)
@@ -768,6 +1306,7 @@ class RoomWindow(QWidget):
         self._cancel_scheduled_play()
         self._reset_player_rate()
         self._refresh_user_list()
+        self._log_activity(f"{username} left the room", "warning")
         if self._vlc.connected:
             self._vlc.set_paused(True)
             self._vlc.show_osd(f"{username} left the room -- paused", 7.0)
@@ -808,6 +1347,8 @@ class RoomWindow(QWidget):
         """Original protocol v1 behaviour (for legacy servers)."""
         pos = data.get("position", 0)
         paused = data.get("paused", True)
+        was_paused = self._last_sync_paused
+        was_pos = self._last_sync_position
         self._last_sync_paused = paused
         self._last_sync_position = pos
         self._server_playing = not paused
@@ -833,6 +1374,16 @@ class RoomWindow(QWidget):
                 self._vlc.seek_to(pos, paused)
                 QTimer.singleShot(1500, self._clear_syncing)
 
+        if paused != was_paused:
+            if paused:
+                self._log_activity("Playback paused", "warning", toast=True, duration=1500)
+            else:
+                self._log_activity("Playback resumed", "success", toast=True, duration=1500)
+        elif paused and abs(float(pos) - float(was_pos)) > 1.0:
+            self._log_activity(
+                f"Seeked to {self._fmt_time(float(pos))}", "info", toast=True, duration=1400
+            )
+
     def _apply_sync_v2(self, data: dict):
         """Clock-synced timeline + scheduled playback (protocol v2)."""
         seq = int(data.get("seq") or 0)
@@ -856,6 +1407,11 @@ class RoomWindow(QWidget):
             if seq == self._timeline_seq and server_ts < self._timeline_server_ts_ms:
                 return
 
+        had_prev = bool(self._timeline_seq or self._timeline_server_ts_ms)
+        was_paused = self._timeline_paused
+        was_pos = self._timeline_position
+        prev_ts = self._timeline_server_ts_ms
+
         self._timeline_position = pos
         self._timeline_server_ts_ms = server_ts
         self._timeline_paused = paused
@@ -867,6 +1423,32 @@ class RoomWindow(QWidget):
         self._last_sync_position = pos
         self._last_sync_paused = paused
         self._update_telemetry_tooltip()
+
+        # Local-only activity feed + toasts for meaningful state changes.
+        try:
+            if had_prev and paused == was_paused:
+                if paused:
+                    old_expected = float(was_pos)
+                else:
+                    old_expected = float(was_pos) + max(0.0, (server_ts - prev_ts) / 1000.0)
+                if abs(pos - old_expected) > 1.0:
+                    by = f" by {set_by}" if set_by and set_by.lower() != "system" else ""
+                    self._log_activity(
+                        f"Seeked to {self._fmt_time(pos)}{by}", "info",
+                        toast=True, duration=1400,
+                    )
+            if not paused and (was_paused or not had_prev):
+                by = f" by {set_by}" if set_by and set_by.lower() != "system" else ""
+                label = "Playback resumed" if had_prev else "Playback started"
+                self._log_activity(
+                    f"{label}{by}", "success", toast=True, duration=1500
+                )
+            elif paused and had_prev and not was_paused:
+                self._log_activity(
+                    "Playback paused", "warning", toast=True, duration=1500
+                )
+        except Exception:
+            pass
 
         if not (self._vlc.connected and self._file_loaded):
             if paused:
@@ -994,6 +1576,15 @@ class RoomWindow(QWidget):
             return
         expected = self._timeline_target_ms(now_ms)
         drift = self._vlc.position - expected
+        # Local-only session stats (signed average + max absolute drift)
+        try:
+            self._session_drift_samples.append(float(drift))
+            if len(self._session_drift_samples) > 20000:
+                self._session_drift_samples = self._session_drift_samples[-20000:]
+            if abs(drift) > self._session_max_drift:
+                self._session_max_drift = abs(drift)
+        except Exception:
+            pass
         if abs(drift) > 1.5:
             self._hold_syncing(1500)
             self._reset_player_rate()
@@ -1050,8 +1641,13 @@ class RoomWindow(QWidget):
 
         # Feedback when a user becomes ready (the server pauses/unpauses and
         # broadcasts user_update for every ready state change).
-        if not was_ready and new_user.get("is_ready", False):
+        new_ready = bool(new_user.get("is_ready", False))
+        if not was_ready and new_ready:
             self._sys_msg(f"{uname} is ready.", styles.GREEN)
+            if uname != self._username:
+                self._log_activity(f"{uname} is ready", "success")
+        elif was_ready and not new_ready and uname != self._username:
+            self._log_activity(f"{uname} is not ready", "warning")
 
         # Keep the host reference in sync for host transfers (the server
         # promotes the longest-connected user via user_update + room_token).
@@ -1063,6 +1659,9 @@ class RoomWindow(QWidget):
                         info["is_host"] = False
                 self._host_file_name = new_user.get("file_name", "")
                 self._host_file_size = new_user.get("file_size", 0)
+                if uname != self._username:
+                    self._log_activity(f"{uname} is now the host", "warning")
+            self._refresh_host_pill()
 
         # Sync local ready state if this update is about us
         if uname == self._username:
@@ -1081,7 +1680,9 @@ class RoomWindow(QWidget):
                     self._public_url = room_token
                     self._update_token_display(room_token)
                 self._update_host_buttons_visibility()
+                self._refresh_host_pill()
                 self._sys_msg("You are now the host!", styles.GREEN)
+                self._log_activity("You are now the host", "success", toast=True)
                 if self._vlc.connected:
                     self._vlc.show_osd("You're now host!", 5.0)
 
@@ -1106,6 +1707,7 @@ class RoomWindow(QWidget):
 
     def _on_kicked(self, reason: str):
         self._sys_msg(f"You were kicked: {reason}", styles.RED)
+        self._log_activity(f"You were kicked: {reason}", "error", toast=True)
         self._server_playing = False
         self._cancel_scheduled_play()
         self._reset_player_rate()
@@ -1125,6 +1727,7 @@ class RoomWindow(QWidget):
         perm_label = perm_labels.get(perm, perm)
         state = "enabled" if val else "disabled"
         self._sys_msg(f'{uname}\'s "{perm_label}" permission {state}.')
+        self._log_activity(f'{uname}: "{perm_label}" permission {state}', "info")
         self._refresh_user_list()
 
     def _on_all_ready(self):
@@ -1145,6 +1748,10 @@ class RoomWindow(QWidget):
         self._vlc.osd_clear("not_ready")
         self._vlc.osd_clear("diff_file")
         self._sys_msg("All users ready \u2014 playing!", styles.GREEN)
+        self._log_activity(
+            "All users are ready \u2014 starting playback", "success",
+            toast=True, duration=1800,
+        )
         if self._vlc.connected and self._file_loaded:
             if self._is_v2_timeline():
                 # v2 servers send a scheduled SYNC (with play_at) right before
@@ -1179,17 +1786,23 @@ class RoomWindow(QWidget):
         if new_host:
             self._host_username = new_host
             self._refresh_user_list()
+            if new_host != self._username:
+                self._log_activity(f"{new_host} is now the host", "warning")
+            self._refresh_host_pill()
 
         if new_host == self._username and not self._is_host:
             self._is_host = True
             self._host_username = self._username
             self._update_host_buttons_visibility()
+            self._refresh_host_pill()
             self._sys_msg("You are now the host!", styles.GREEN)
+            self._log_activity("You are now the host", "success", toast=True)
             if self._vlc.connected:
                 self._vlc.show_osd("You're now host!", 5.0)
         elif new_host == self._username and self._is_host:
             # We already became host via user_updated, but ensure UI is up to date
             self._update_host_buttons_visibility()
+            self._refresh_host_pill()
 
     # ══════════════════════════════════════════════════════
     #  USER ACTIONS
@@ -1229,17 +1842,25 @@ class RoomWindow(QWidget):
             self._client.send_ready(False)
             self._refresh_file_label()
             self._sys_msg(f"Loaded: {name}")
+            self._local_store.add_recent_file(path)
+            self._log_activity(f"Loaded file: {name}", "file", toast=True, duration=2200)
             self._refresh_osd_state()
         else:
             self._sys_msg("Failed to load file.", styles.RED)
+            self._log_activity("Failed to load file", "error", toast=True)
 
     def _toggle_ready(self):
         if not self._file_loaded:
             self._sys_msg("Load a file first before readying up.", styles.YELLOW)
             return
         self._is_ready = not self._is_ready
+        self._session_ready_toggles += 1
         self._client.send_ready(self._is_ready)
         self._refresh_ready_btn()
+        if self._is_ready:
+            self._log_activity("You are ready", "success", toast=True, duration=1400)
+        else:
+            self._log_activity("You are no longer ready", "info", toast=True, duration=1400)
 
     def _toggle_ready_all(self):
         """Toggle between Ready All and Unready All based on current state."""
@@ -1272,6 +1893,7 @@ class RoomWindow(QWidget):
         if self._is_host:
             self._update_chat_muted_ui()
         self._update_ready_all_btn()
+        self._refresh_host_pill()
 
     def _send_chat(self):
         text = self.chat_input.text().strip()
@@ -1284,17 +1906,26 @@ class RoomWindow(QWidget):
         self._public_url = new_token
         if hasattr(self, 'token_display') and self.token_display:
             self.token_display.setText(new_token)
+        self._set_token_visible(bool(new_token))
+        self._refresh_host_pill()
         self._sys_msg("You are now the host! Token updated.", styles.GREEN)
         if self._vlc.connected:
             self._vlc.show_osd("You're now host!", 5.0)
 
     def _copy_token(self):
+        if not self._public_url:
+            self._toast("No room token available.", "info", 1500)
+            return
         QApplication.clipboard().setText(self._public_url)
         self._sys_msg("Token copied to clipboard.", styles.GREEN)
+        self._log_activity("Token copied to clipboard", "success", toast=True, duration=1400)
 
     def _copy_password(self):
+        if not self._password:
+            return
         QApplication.clipboard().setText(self._password)
         self._sys_msg("Password copied to clipboard.", styles.GREEN)
+        self._log_activity("Password copied to clipboard", "success", toast=True, duration=1400)
 
     def _toggle_password_visibility(self):
         if self.pw_display.echoMode() == QLineEdit.Password:
@@ -1304,7 +1935,7 @@ class RoomWindow(QWidget):
         else:
             self.pw_display.setEchoMode(QLineEdit.Password)
             self._pw_btn.setText("Show")
-            self._pw_btn.setObjectName("readyBtn")
+            self._pw_btn.setObjectName("plainBtn")
         self._pw_btn.style().unpolish(self._pw_btn)
         self._pw_btn.style().polish(self._pw_btn)
 
@@ -1312,10 +1943,20 @@ class RoomWindow(QWidget):
         self._chat_muted = not self._chat_muted
         self._client.send_mute_chat(self._chat_muted)
         self._update_chat_muted_ui()
+        if self._chat_muted:
+            self._log_activity("Chat muted for everyone", "warning", toast=True)
+        else:
+            self._log_activity("Chat unmuted", "success", toast=True)
 
     def _on_chat_muted_changed(self, muted: bool):
+        changed = (bool(muted) != self._chat_muted)
         self._chat_muted = muted
         self._update_chat_muted_ui()
+        if changed:
+            if muted:
+                self._log_activity("Chat was muted by the host", "warning", toast=True)
+            else:
+                self._log_activity("Chat was unmuted", "success", toast=True)
 
     def _update_chat_muted_ui(self):
         if self._is_host and hasattr(self, '_mute_btn'):
@@ -1737,64 +2378,135 @@ class RoomWindow(QWidget):
     def refresh_theme(self):
         """Re-apply inline-styled widgets after theme change."""
         self.setStyleSheet(styles.get_style())
-        self._room_lbl.setStyleSheet(f"color: {styles.YELLOW};")
+        self._room_lbl.setStyleSheet(f"color: {styles.TEXT};")
         self.status_label.setStyleSheet(
             f"color: {styles.GREEN}; font-size: 12px; font-weight: 600;"
         )
+        self._drop_icon.setStyleSheet(f"color: {styles.ACCENT};")
+        self._drop_title.setStyleSheet(f"color: {styles.TEXT};")
+        self._refresh_host_pill()
+        self._set_connection_pill(self._client_connected())
+        self._set_right_tab(getattr(self, "_right_tab", 0))
+        if self._health_panel is not None:
+            try:
+                self._health_panel.refresh_theme()
+            except RuntimeError:
+                pass
+        self._render_activity_feed()
+        self._refresh_ready_btn()
+        self._update_ready_all_btn()
+        if self._is_host:
+            self._update_chat_muted_ui()
+        self._position_drop_overlay()
+        self._update_telemetry_tooltip()
+
+    # ══════════════════════════════════════════════════════
+    #  SESSION SUMMARY (local only)
+    # ══════════════════════════════════════════════════════
+
+    def build_session_summary(self) -> dict:
+        """Build a local-only summary of this room session."""
+        snap_fn = getattr(self._client, "telemetry_snapshot", None)
+        try:
+            snap = snap_fn() if callable(snap_fn) else {}
+        except Exception:
+            snap = {}
+        if not isinstance(snap, dict):
+            snap = {}
+        samples = self._session_drift_samples
+        avg = (sum(samples) / len(samples)) if samples else 0.0
+        started = getattr(self, "_session_started_at", None)
+        duration = max(0.0, time.monotonic() - float(started)) if started else 0.0
+        summary = {
+            "room": self._room_name,
+            "duration_s": duration,
+            "avg_drift_s": avg,
+            "max_drift_s": float(self._session_max_drift),
+            "drift_samples": len(samples),
+            "disconnects": int(self._session_disconnects),
+            "users": max(int(self._session_max_users), len(self._users)),
+            "ready_toggles": int(self._session_ready_toggles),
+            "proto": int(snap.get("proto", 2 if self._is_v2_timeline() else 1) or 1),
+            "messages": {
+                "messages_in": int(snap.get("messages_in", 0) or 0),
+                "messages_out": int(snap.get("messages_out", 0) or 0),
+            },
+        }
+        self._session_summary = summary
+        return summary
 
     # ══════════════════════════════════════════════════════
     #  LIFECYCLE
     # ══════════════════════════════════════════════════════
 
+    def _teardown(self):
+        """Stop timers / players and release resources exactly once."""
+        if getattr(self, "_torn_down", False):
+            return
+        self._torn_down = True
+        self._sync_timer.stop()
+        self._file_label_timer.stop()
+        self._drift_timer.stop()
+        self._cancel_scheduled_play()
+        for movie in self._gif_movies.values():
+            try:
+                movie.stop()
+            except Exception:
+                pass
+        self._gif_movies.clear()
+        shutil.rmtree(self._gif_dir, ignore_errors=True)
+        try:
+            self._client.disconnect()
+        except Exception:
+            pass
+        try:
+            self._vlc.close()
+        except Exception:
+            pass
+        self._fading_out = False
+
+    def _finish_close(self, summary: dict):
+        self.hide()
+        self._teardown()
+        if not getattr(self, "_session_ended_emitted", False):
+            self._session_ended_emitted = True
+            try:
+                self.session_ended.emit(summary)
+            except RuntimeError:
+                pass
+        if not getattr(self, "_closed_emitted", False):
+            self._closed_emitted = True
+            self.closed.emit()
+        self.deleteLater()
+
     def closeEvent(self, event):
         """Fade out the whole window, then close."""
         # If already fading, this is the second call — close for real
         if getattr(self, '_fading_out', False):
-            self._sync_timer.stop()
-            self._file_label_timer.stop()
-            self._drift_timer.stop()
-            self._cancel_scheduled_play()
-            for movie in self._gif_movies.values():
-                movie.stop()
-            self._gif_movies.clear()
-            shutil.rmtree(self._gif_dir, ignore_errors=True)
-            self._client.disconnect()
-            self._vlc.close()
-            self._fading_out = False
+            self._teardown()
             event.accept()
             return
 
         event.ignore()
         self._fading_out = True
 
+        # Build summary before MainWindow disconnects the client on about_to_close
+        summary = self._fading_summary = self.build_session_summary()
+
         # Tell MainWindow to start fading in NOW (cross-dissolve)
         self.about_to_close.emit()
 
+        dur = styles.motion_duration(200)
+        if dur <= 0:
+            self.setWindowOpacity(1.0)
+            self._finish_close(summary)
+            return
+
         # Fade entire window (including title bar) using windowOpacity
         self._fade_anim = QPropertyAnimation(self, b"windowOpacity")
-        self._fade_anim.setDuration(200)
+        self._fade_anim.setDuration(dur)
         self._fade_anim.setStartValue(1.0)
         self._fade_anim.setEndValue(0.0)
         self._fade_anim.setEasingCurve(QEasingCurve.OutQuad)
-
-        def _on_fade_done():
-            # Hide first — completely removes the window from screen
-            self.hide()
-            # Clean up resources NOW (no second closeEvent)
-            self._sync_timer.stop()
-            self._file_label_timer.stop()
-            self._drift_timer.stop()
-            self._cancel_scheduled_play()
-            for movie in self._gif_movies.values():
-                movie.stop()
-            self._gif_movies.clear()
-            shutil.rmtree(self._gif_dir, ignore_errors=True)
-            self._client.disconnect()
-            self._vlc.close()
-            self._fading_out = False
-            # Tell MainWindow to show itself
-            self.closed.emit()
-            self.deleteLater()
-
-        self._fade_anim.finished.connect(_on_fade_done)
+        self._fade_anim.finished.connect(lambda: self._finish_close(summary))
         self._fade_anim.start()

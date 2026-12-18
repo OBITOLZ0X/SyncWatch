@@ -1,37 +1,99 @@
 """
-SyncWatch - Theme system with Dark and Light modes.
+SyncWatch - Obsidian Emerald theme system.
+
+Dark (default) is a near-black neutral palette with an emerald accent and
+optional accent variants (copper / mono / rose).  A light theme is kept for
+backward compatibility.  All legacy palette constants remain importable so
+existing widgets and tests continue to work unchanged.
 """
 
-# ── Dark Theme Palette ──────────────────────────────────
+# ── Dark Theme Palette (Obsidian Emerald) ───────────────
 _DARK = {
-    'BG_DARK': '#0f0f14', 'BG_BASE': '#16161e', 'BG_SURFACE': '#1a1b26',
-    'BG_OVERLAY': '#1f2029', 'BG_ELEVATED': '#24253a', 'BG_HOVER': '#2a2b3d',
-    'BG_SELECTED': '#2a2f55',
-    'BORDER': '#2e2f42', 'BORDER_FOCUS': '#7aa2f7',
-    'TEXT': '#c0caf5', 'TEXT_DIM': '#565f89', 'TEXT_MUTED': '#414868',
-    'ACCENT': '#7aa2f7', 'GREEN': '#9ece6a', 'RED': '#f7768e',
-    'YELLOW': '#e0af68', 'PURPLE': '#bb9af7', 'CYAN': '#7dcfff',
-    'ORANGE': '#ff9e64',
-    'BTN_TEXT': '#0f0f14',
-    'ACCENT_HOVER': '#89b4fa', 'GREEN_HOVER': '#b9e07a', 'RED_HOVER': '#ff9daa',
+    'BG_DARK': '#050608', 'BG_BASE': '#08090B', 'BG_SURFACE': '#0E1013',
+    'BG_OVERLAY': '#111418', 'BG_ELEVATED': '#15181D', 'BG_HOVER': '#1B2027',
+    'BG_SELECTED': '#10201A',
+    'BORDER': '#23272F', 'BORDER_FOCUS': '#34D399',
+    'TEXT': '#E6E8EC', 'TEXT_DIM': '#8A919E', 'TEXT_MUTED': '#5B616D',
+    'ACCENT': '#34D399', 'GREEN': '#22C55E', 'RED': '#FB7185',
+    'YELLOW': '#F59E0B', 'PURPLE': '#C084FC', 'CYAN': '#5EEAD4',
+    'ORANGE': '#FB923C',
+    'BTN_TEXT': '#04120C',
+    'ACCENT_HOVER': '#5EEAD4', 'GREEN_HOVER': '#4ADE80', 'RED_HOVER': '#FDA4AF',
 }
 
 # ── Light Theme Palette ─────────────────────────────────
 _LIGHT = {
-    'BG_DARK': '#c8c8d8', 'BG_BASE': '#e4e4ee', 'BG_SURFACE': '#ededf4',
-    'BG_OVERLAY': '#f8f8fc', 'BG_ELEVATED': '#dcdce8', 'BG_HOVER': '#d0d0e0',
-    'BG_SELECTED': '#c8c8dd',
-    'BORDER': '#b0b0c8', 'BORDER_FOCUS': '#4a68b8',
-    'TEXT': '#1c1c30', 'TEXT_DIM': '#5c5c78', 'TEXT_MUTED': '#8888a4',
-    'ACCENT': '#4a68b8', 'GREEN': '#2e7d32', 'RED': '#c62828',
-    'YELLOW': '#e65100', 'PURPLE': '#7b1fa2', 'CYAN': '#00838f',
-    'ORANGE': '#d84315',
-    'BTN_TEXT': '#ffffff',
-    'ACCENT_HOVER': '#6080d0', 'GREEN_HOVER': '#43a047', 'RED_HOVER': '#ef5350',
+    'BG_DARK': '#D9DDE3', 'BG_BASE': '#F1F3F5', 'BG_SURFACE': '#FAFBFC',
+    'BG_OVERLAY': '#FFFFFF', 'BG_ELEVATED': '#F4F6F8', 'BG_HOVER': '#E8ECEF',
+    'BG_SELECTED': '#DCFCE7',
+    'BORDER': '#D3D8E0', 'BORDER_FOCUS': '#059669',
+    'TEXT': '#11161D', 'TEXT_DIM': '#5C6672', 'TEXT_MUTED': '#8C95A1',
+    'ACCENT': '#059669', 'GREEN': '#16A34A', 'RED': '#DC2626',
+    'YELLOW': '#B45309', 'PURPLE': '#7E22CE', 'CYAN': '#0E7490',
+    'ORANGE': '#C2410C',
+    'BTN_TEXT': '#FFFFFF',
+    'ACCENT_HOVER': '#10B981', 'GREEN_HOVER': '#22C55E', 'RED_HOVER': '#EF4444',
 }
 
-# ── Active colors (updated by set_theme) ────────────────
+# ── Accent variants (applied on top of the base palette) ─
+ACCENT_THEMES = {
+    'emerald': {
+        'label': 'Emerald',
+        'dark': {
+            'ACCENT': '#34D399', 'ACCENT_HOVER': '#5EEAD4',
+            'BORDER_FOCUS': '#34D399', 'BG_SELECTED': '#10201A',
+            'BTN_TEXT': '#04120C',
+        },
+        'light': {
+            'ACCENT': '#059669', 'ACCENT_HOVER': '#10B981',
+            'BORDER_FOCUS': '#059669', 'BG_SELECTED': '#DCFCE7',
+            'BTN_TEXT': '#FFFFFF',
+        },
+    },
+    'copper': {
+        'label': 'Copper',
+        'dark': {
+            'ACCENT': '#E8A87C', 'ACCENT_HOVER': '#F4C2A0',
+            'BORDER_FOCUS': '#E8A87C', 'BG_SELECTED': '#261B12',
+            'BTN_TEXT': '#1A0E05',
+        },
+        'light': {
+            'ACCENT': '#B45309', 'ACCENT_HOVER': '#D97706',
+            'BORDER_FOCUS': '#B45309', 'BG_SELECTED': '#FEF3C7',
+            'BTN_TEXT': '#FFFFFF',
+        },
+    },
+    'mono': {
+        'label': 'Mono',
+        'dark': {
+            'ACCENT': '#E6E8EC', 'ACCENT_HOVER': '#FFFFFF',
+            'BORDER_FOCUS': '#E6E8EC', 'BG_SELECTED': '#1C2026',
+            'BTN_TEXT': '#08090B',
+        },
+        'light': {
+            'ACCENT': '#1F2937', 'ACCENT_HOVER': '#374151',
+            'BORDER_FOCUS': '#1F2937', 'BG_SELECTED': '#E5E7EB',
+            'BTN_TEXT': '#FFFFFF',
+        },
+    },
+    'rose': {
+        'label': 'Rose',
+        'dark': {
+            'ACCENT': '#FB7185', 'ACCENT_HOVER': '#FDA4AF',
+            'BORDER_FOCUS': '#FB7185', 'BG_SELECTED': '#251318',
+            'BTN_TEXT': '#1A0509',
+        },
+        'light': {
+            'ACCENT': '#E11D48', 'ACCENT_HOVER': '#F43F5E',
+            'BORDER_FOCUS': '#E11D48', 'BG_SELECTED': '#FFE4E6',
+            'BTN_TEXT': '#FFFFFF',
+        },
+    },
+}
+
+# ── Active colors (updated by set_theme / set_accent) ────
 _current_theme = 'dark'
+_current_accent = 'emerald'
 
 BG_DARK      = _DARK['BG_DARK']
 BG_BASE      = _DARK['BG_BASE']
@@ -62,13 +124,32 @@ COLOR_WRONG_FILE = RED
 COLOR_NOT_READY  = ACCENT
 COLOR_HOST       = YELLOW
 
+# ── Motion configuration ────────────────────────────────
+MOTION_FAST = 140
+MOTION_NORMAL = 200
+MOTION_SLOW = 280
+REDUCED_MOTION = False
+
 
 def current_theme() -> str:
     return _current_theme
 
 
-def set_theme(name: str):
-    global _current_theme
+def current_accent() -> str:
+    return _current_accent
+
+
+def set_reduced_motion(enabled: bool):
+    global REDUCED_MOTION
+    REDUCED_MOTION = bool(enabled)
+
+
+def motion_duration(ms: int) -> int:
+    """Return an animation duration respecting the reduced-motion setting."""
+    return 0 if REDUCED_MOTION else int(ms)
+
+
+def _apply_palette():
     global BG_DARK, BG_BASE, BG_SURFACE, BG_OVERLAY, BG_ELEVATED, BG_HOVER, BG_SELECTED
     global BORDER, BORDER_FOCUS
     global TEXT, TEXT_DIM, TEXT_MUTED
@@ -76,8 +157,10 @@ def set_theme(name: str):
     global BTN_TEXT, ACCENT_HOVER, GREEN_HOVER, RED_HOVER
     global COLOR_READY, COLOR_WRONG_FILE, COLOR_NOT_READY, COLOR_HOST
 
-    _current_theme = name
-    src = _DARK if name == 'dark' else _LIGHT
+    base = _DARK if _current_theme == 'dark' else _LIGHT
+    variant = ACCENT_THEMES.get(_current_accent, ACCENT_THEMES['emerald'])
+    src = dict(base)
+    src.update(variant.get(_current_theme, {}))
 
     BG_DARK      = src['BG_DARK']
     BG_BASE      = src['BG_BASE']
@@ -109,15 +192,54 @@ def set_theme(name: str):
     COLOR_HOST       = YELLOW
 
 
+def set_theme(name: str):
+    global _current_theme
+    _current_theme = 'light' if name == 'light' else 'dark'
+    _apply_palette()
+
+
+def set_accent(name: str):
+    """Select an accent variant: emerald | copper | mono | rose."""
+    global _current_accent
+    key = (name or 'emerald').strip().lower()
+    if key not in ACCENT_THEMES:
+        key = 'emerald'
+    _current_accent = key
+    _apply_palette()
+
+
+def _rgba(hex_color: str, alpha: float) -> str:
+    """Return an rgba() string from a #rrggbb color."""
+    h = hex_color.lstrip('#')
+    if len(h) == 3:
+        h = ''.join(ch * 2 for ch in h)
+    try:
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    except (ValueError, IndexError):
+        return f'rgba(52, 211, 153, {alpha})'
+    return f'rgba({r}, {g}, {b}, {alpha})'
+
+
 # ── Stylesheet Generator ───────────────────────────────
 def get_style() -> str:
+    accent_soft = _rgba(ACCENT, 0.14)
+    accent_soft2 = _rgba(ACCENT, 0.24)
+    shadow = _rgba('#000000', 0.45)
     return f"""
 /* ── Base ── */
 QWidget {{
     background-color: {BG_BASE};
     color: {TEXT};
-    font-family: 'Segoe UI', 'Inter', sans-serif;
+    font-family: 'Segoe UI', 'Inter', 'Noto Sans Arabic', sans-serif;
     font-size: 13px;
+}}
+QDialog {{ background-color: transparent; }}
+QToolTip {{
+    background-color: {BG_ELEVATED};
+    color: {TEXT};
+    border: 1px solid {BORDER};
+    border-radius: 6px;
+    padding: 6px 8px;
 }}
 
 /* ── Buttons ── */
@@ -125,13 +247,13 @@ QPushButton {{
     background-color: {BG_ELEVATED};
     border: 1px solid {BORDER};
     border-radius: 8px;
-    padding: 8px 18px;
+    padding: 8px 16px;
     color: {TEXT};
     font-weight: 600;
 }}
 QPushButton:hover {{
     background-color: {BG_HOVER};
-    border-color: {BORDER_FOCUS};
+    border-color: {_rgba(ACCENT, 0.65)};
 }}
 QPushButton:pressed {{
     background-color: {BG_SURFACE};
@@ -141,19 +263,28 @@ QPushButton:disabled {{
     color: {TEXT_MUTED};
     border-color: {BORDER};
 }}
+QPushButton:focus {{
+    outline: none;
+    border-color: {ACCENT};
+}}
 
 QPushButton#accentBtn {{
     background-color: {ACCENT};
     color: {BTN_TEXT};
-    border: none;
+    border: 1px solid {ACCENT};
     font-weight: 700;
 }}
 QPushButton#accentBtn:hover {{
     background-color: {ACCENT_HOVER};
+    border-color: {ACCENT_HOVER};
+}}
+QPushButton#accentBtn:pressed {{
+    background-color: {ACCENT};
 }}
 QPushButton#accentBtn:disabled {{
     background-color: {BG_ELEVATED};
     color: {TEXT_MUTED};
+    border-color: {BORDER};
 }}
 
 QPushButton#plainBtn {{
@@ -164,39 +295,59 @@ QPushButton#plainBtn {{
 QPushButton#plainBtn:hover {{
     background-color: {BG_HOVER};
     color: {TEXT};
+    border-color: {BORDER_FOCUS};
+}}
+
+QPushButton#ghostBtn {{
+    background-color: transparent;
+    color: {TEXT_DIM};
+    border: 1px solid transparent;
+    padding: 6px 10px;
+}}
+QPushButton#ghostBtn:hover {{
+    background-color: {BG_OVERLAY};
+    color: {TEXT};
+    border-color: {BORDER};
 }}
 
 QPushButton#greenBtn {{
     background-color: {GREEN};
     color: {BTN_TEXT};
-    border: none;
+    border: 1px solid {GREEN};
     font-weight: 700;
 }}
 QPushButton#greenBtn:hover {{
     background-color: {GREEN_HOVER};
+    border-color: {GREEN_HOVER};
 }}
 
 QPushButton#dangerBtn {{
     background-color: {RED};
     color: {BTN_TEXT};
-    border: none;
+    border: 1px solid {RED};
     font-weight: 700;
 }}
 QPushButton#dangerBtn:hover {{
     background-color: {RED_HOVER};
+    border-color: {RED_HOVER};
 }}
 
 QPushButton#readyBtn {{
-    background-color: {BG_ELEVATED};
+    background-color: {BG_OVERLAY};
     color: {ACCENT};
     border: 2px solid {ACCENT};
     border-radius: 10px;
     font-size: 14px;
     font-weight: 700;
-    padding: 10px 28px;
+    padding: 9px 26px;
 }}
 QPushButton#readyBtn:hover {{
-    background-color: {BG_HOVER};
+    background-color: {accent_soft};
+}}
+QPushButton#readyBtn:disabled {{
+    color: {TEXT_MUTED};
+    border-color: {BORDER};
+    background-color: {BG_SURFACE};
 }}
 
 QPushButton#readyBtnActive {{
@@ -206,10 +357,14 @@ QPushButton#readyBtnActive {{
     border-radius: 10px;
     font-size: 14px;
     font-weight: 700;
-    padding: 10px 28px;
+    padding: 9px 26px;
+}}
+QPushButton#readyBtnActive:hover {{
+    background-color: {GREEN_HOVER};
+    border-color: {GREEN_HOVER};
 }}
 
-/* ── Nav Tab Buttons ── */
+/* ── Legacy top nav buttons (kept for compatibility) ── */
 QPushButton#navBtn {{
     background-color: transparent;
     border: none;
@@ -235,6 +390,94 @@ QPushButton#navBtnActive {{
     font-weight: 700;
 }}
 
+/* ── Sidebar navigation ── */
+QPushButton#sideNavBtn {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    padding: 9px 12px;
+    color: {TEXT_DIM};
+    text-align: left;
+    font-size: 13px;
+    font-weight: 600;
+}}
+QPushButton#sideNavBtn:hover {{
+    background-color: {BG_OVERLAY};
+    color: {TEXT};
+    border-color: {BORDER};
+}}
+QPushButton#sideNavBtnActive {{
+    background-color: {accent_soft};
+    border: 1px solid {_rgba(ACCENT, 0.35)};
+    border-radius: 9px;
+    padding: 9px 12px;
+    color: {ACCENT};
+    text-align: left;
+    font-size: 13px;
+    font-weight: 700;
+}}
+QPushButton#sideNavBtnActive:hover {{
+    background-color: {accent_soft2};
+}}
+
+/* ── Small tab buttons (Chat / Activity, etc.) ── */
+QPushButton#tabBtn {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    padding: 5px 12px;
+    color: {TEXT_DIM};
+    font-size: 12px;
+    font-weight: 600;
+}}
+QPushButton#tabBtn:hover {{
+    color: {TEXT};
+    background-color: {BG_OVERLAY};
+}}
+QPushButton#tabBtnActive {{
+    background-color: {accent_soft};
+    border: 1px solid {_rgba(ACCENT, 0.3)};
+    border-radius: 7px;
+    padding: 5px 12px;
+    color: {ACCENT};
+    font-size: 12px;
+    font-weight: 700;
+}}
+
+QPushButton#chipBtn {{
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 14px;
+    padding: 5px 12px;
+    color: {TEXT_DIM};
+    font-size: 11px;
+    font-weight: 600;
+}}
+QPushButton#chipBtn:hover {{
+    border-color: {ACCENT};
+    color: {TEXT};
+}}
+QPushButton#chipBtnActive {{
+    background-color: {accent_soft};
+    border: 1px solid {_rgba(ACCENT, 0.45)};
+    border-radius: 14px;
+    padding: 5px 12px;
+    color: {ACCENT};
+    font-size: 11px;
+    font-weight: 700;
+}}
+
+QPushButton#iconBtn {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    padding: 4px;
+}}
+QPushButton#iconBtn:hover {{
+    background-color: {BG_HOVER};
+    border-color: {BORDER};
+}}
+
 /* ── Inputs ── */
 QLineEdit, QSpinBox {{
     background-color: {BG_OVERLAY};
@@ -245,19 +488,28 @@ QLineEdit, QSpinBox {{
     selection-background-color: {ACCENT};
     selection-color: {BTN_TEXT};
 }}
+QLineEdit:hover, QSpinBox:hover {{
+    border-color: {_rgba(ACCENT, 0.45)};
+}}
 QLineEdit:focus, QSpinBox:focus {{
     border-color: {ACCENT};
+    background-color: {BG_SURFACE};
 }}
 QLineEdit:disabled {{
     background-color: {BG_DARK};
     color: {TEXT_MUTED};
+}}
+QSpinBox::up-button, QSpinBox::down-button {{
+    background-color: {BG_ELEVATED};
+    border: none;
+    width: 16px;
 }}
 
 /* ── Text Edit ── */
 QTextEdit {{
     background-color: {BG_OVERLAY};
     border: 1px solid {BORDER};
-    border-radius: 8px;
+    border-radius: 10px;
     padding: 8px;
     color: {TEXT};
     selection-background-color: {ACCENT};
@@ -271,13 +523,13 @@ QTextEdit:focus {{
 QListWidget {{
     background-color: {BG_OVERLAY};
     border: 1px solid {BORDER};
-    border-radius: 8px;
+    border-radius: 10px;
     padding: 4px;
     outline: none;
 }}
 QListWidget::item {{
-    padding: 8px 8px;
-    border-radius: 6px;
+    padding: 6px 8px;
+    border-radius: 7px;
     margin: 2px 2px;
 }}
 QListWidget::item:selected {{
@@ -293,63 +545,151 @@ QLabel {{
     background: transparent;
 }}
 QLabel#titleLabel {{
-    font-size: 36px;
+    font-size: 30px;
     font-weight: 800;
-    color: {ACCENT};
-    letter-spacing: 1px;
+    color: {TEXT};
+    letter-spacing: 0.5px;
 }}
 QLabel#subtitleLabel {{
-    font-size: 13px;
+    font-size: 12px;
     color: {TEXT_DIM};
 }}
 QLabel#sectionLabel {{
     font-size: 15px;
     font-weight: 700;
-    color: {PURPLE};
+    color: {TEXT};
 }}
 QLabel#infoLabel {{
     font-size: 12px;
     color: {TEXT_DIM};
 }}
 QLabel#fieldLabel {{
+    font-size: 10px;
+    font-weight: 700;
+    color: {TEXT_MUTED};
+    letter-spacing: 1px;
+}}
+QLabel#pageTitle {{
+    font-size: 23px;
+    font-weight: 800;
+    color: {TEXT};
+}}
+QLabel#pageSubtitle {{
     font-size: 12px;
-    font-weight: 600;
     color: {TEXT_DIM};
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
+}}
+QLabel#brandTitle {{
+    font-size: 16px;
+    font-weight: 800;
+    color: {TEXT};
+    letter-spacing: 0.4px;
+}}
+QLabel#brandSub {{
+    font-size: 9px;
+    font-weight: 700;
+    color: {ACCENT};
+    letter-spacing: 2px;
+}}
+QLabel#brandMark {{
+    font-size: 19px;
+    font-weight: 800;
+    color: {BTN_TEXT};
+    background-color: {ACCENT};
+    border-radius: 9px;
+}}
+QLabel#mutedLabel {{
+    color: {TEXT_DIM};
+    font-size: 12px;
+}}
+QLabel#tinyLabel {{
+    color: {TEXT_MUTED};
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}}
+QLabel#accentLabel {{
+    color: {ACCENT};
+    font-weight: 700;
+}}
+QLabel#hostPill {{
+    color: {YELLOW};
+    background-color: {_rgba(YELLOW, 0.13)};
+    border: 1px solid {_rgba(YELLOW, 0.32)};
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+}}
+QLabel#guestPill {{
+    color: {TEXT_DIM};
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+}}
+QLabel#onlinePill {{
+    color: {GREEN};
+    background-color: {_rgba(GREEN, 0.12)};
+    border: 1px solid {_rgba(GREEN, 0.3)};
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 10px;
+    font-weight: 700;
+}}
+QLabel#offlinePill {{
+    color: {RED};
+    background-color: {_rgba(RED, 0.12)};
+    border: 1px solid {_rgba(RED, 0.3)};
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 10px;
+    font-weight: 700;
+}}
+QLabel#bestPill {{
+    color: {BTN_TEXT};
+    background-color: {ACCENT};
+    border-radius: 9px;
+    padding: 2px 9px;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.7px;
 }}
 
 /* ── Scroll Bars ── */
 QScrollBar:vertical {{
     background: transparent;
-    width: 6px;
+    width: 7px;
     border-radius: 3px;
     margin: 2px;
 }}
 QScrollBar::handle:vertical {{
     background: {BG_ELEVATED};
     border-radius: 3px;
-    min-height: 20px;
+    min-height: 24px;
 }}
 QScrollBar::handle:vertical:hover {{
-    background: {BORDER};
+    background: {BORDER_FOCUS};
 }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
     height: 0px;
 }}
 QScrollBar:horizontal {{
     background: transparent;
-    height: 6px;
+    height: 7px;
     border-radius: 3px;
     margin: 2px;
 }}
 QScrollBar::handle:horizontal {{
     background: {BG_ELEVATED};
     border-radius: 3px;
-    min-width: 20px;
+    min-width: 24px;
 }}
 QScrollBar::handle:horizontal:hover {{
-    background: {BORDER};
+    background: {BORDER_FOCUS};
 }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
     width: 0px;
@@ -359,15 +699,16 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
 QMenu {{
     background-color: {BG_SURFACE};
     border: 1px solid {BORDER};
-    border-radius: 8px;
-    padding: 4px;
+    border-radius: 9px;
+    padding: 5px;
 }}
 QMenu::item {{
-    padding: 8px 24px;
+    padding: 8px 22px;
     border-radius: 6px;
 }}
 QMenu::item:selected {{
     background-color: {BG_ELEVATED};
+    color: {TEXT};
 }}
 QMenu::separator {{
     height: 1px;
@@ -375,21 +716,21 @@ QMenu::separator {{
     margin: 4px 8px;
 }}
 
-/* ── Frames ── */
+/* ── Frames / Cards ── */
 QFrame#separator {{
     background-color: {BORDER};
     max-height: 1px;
 }}
 QFrame#card {{
-    background-color: {BG_OVERLAY};
+    background-color: {BG_SURFACE};
     border: 1px solid {BORDER};
-    border-radius: 12px;
+    border-radius: 16px;
     padding: 14px;
 }}
 QFrame#miniCard {{
     background-color: {BG_OVERLAY};
     border: 1px solid {BORDER};
-    border-radius: 8px;
+    border-radius: 10px;
     padding: 4px;
 }}
 QFrame#topBar {{
@@ -400,21 +741,113 @@ QFrame#bottomBar {{
     background-color: {BG_SURFACE};
     border-top: 1px solid {BORDER};
 }}
+QFrame#sidebar {{
+    background-color: {BG_SURFACE};
+    border-right: 1px solid {BORDER};
+}}
 QFrame#serverListPage {{
     background: transparent;
     border: none;
+}}
+QFrame#serverListContainer {{
+    background-color: {BG_BASE};
+    border: 1px solid {BORDER};
+    border-radius: 14px;
+}}
+QFrame#serverCard {{
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 12px;
+}}
+QFrame#serverCard:hover {{
+    background-color: {BG_HOVER};
+    border-color: {_rgba(ACCENT, 0.55)};
+}}
+QFrame#bestBanner {{
+    background-color: {accent_soft};
+    border: 1px solid {_rgba(ACCENT, 0.32)};
+    border-radius: 12px;
+}}
+QFrame#bestBanner:hover {{
+    background-color: {accent_soft2};
+    border-color: {ACCENT};
+}}
+QFrame#sideBest {{
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 11px;
+}}
+QFrame#healthCard {{
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 12px;
+}}
+QFrame#metricCard {{
+    background-color: {BG_BASE};
+    border: 1px solid {BORDER};
+    border-radius: 8px;
+}}
+QFrame#dropOverlay {{
+    background-color: {_rgba(BG_DARK, 0.86)};
+    border: 2px dashed {ACCENT};
+    border-radius: 16px;
+}}
+QFrame#toast {{
+    background-color: {BG_ELEVATED};
+    border: 1px solid {BORDER};
+    border-radius: 11px;
+}}
+QFrame#dialogCard {{
+    background-color: {BG_SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 16px;
+}}
+QFrame#paletteFrame {{
+    background-color: {BG_SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 14px;
+}}
+QFrame#paletteItem {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 9px;
+}}
+QFrame#paletteItem:hover, QFrame#paletteItem[active="true"] {{
+    background-color: {BG_ELEVATED};
+    border-color: {_rgba(ACCENT, 0.4)};
+}}
+QFrame#scanProgressWidget {{
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 12px;
+}}
+QFrame#loadingFrame {{
+    background-color: {BG_SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 16px;
+}}
+QFrame#inviteQrBox {{
+    background-color: #FFFFFF;
+    border-radius: 14px;
+    border: 1px solid {BORDER};
+}}
+QFrame#card QFrame#card, QFrame#card QFrame#miniCard {{
+    background-color: {BG_OVERLAY};
 }}
 
 /* ── Splitter ── */
 QSplitter::handle {{
     background: {BORDER};
 }}
+QSplitter::handle:hover {{
+    background: {ACCENT};
+}}
 
-/* ── Table Widget (server list) ── */
+/* ── Table Widget (legacy support) ── */
 QTableWidget {{
     background-color: {BG_OVERLAY};
     border: 1px solid {BORDER};
-    border-radius: 8px;
+    border-radius: 10px;
     gridline-color: transparent;
     selection-background-color: {BG_ELEVATED};
     outline: none;
@@ -429,9 +862,6 @@ QTableWidget::item:selected {{
     background-color: {BG_ELEVATED};
     color: {TEXT};
 }}
-QTableWidget::item:hover {{
-    background-color: {BG_HOVER};
-}}
 QHeaderView::section {{
     background-color: {BG_SURFACE};
     color: {TEXT_DIM};
@@ -440,14 +870,6 @@ QHeaderView::section {{
     padding: 6px 8px;
     font-weight: 700;
     font-size: 11px;
-    text-transform: uppercase;
-}}
-QHeaderView::section:hover {{
-    color: {TEXT};
-}}
-QTableWidget::indicator {{
-    width: 0;
-    height: 0;
 }}
 
 /* ── CheckBox ── */
@@ -455,9 +877,9 @@ QCheckBox {{
     spacing: 8px;
 }}
 QCheckBox::indicator {{
-    width: 18px;
-    height: 18px;
-    border-radius: 4px;
+    width: 17px;
+    height: 17px;
+    border-radius: 5px;
     border: 2px solid {BORDER};
     background: {BG_OVERLAY};
 }}
@@ -472,9 +894,9 @@ QCheckBox::indicator:hover {{
 /* ── Toggle Buttons ── */
 QPushButton#toggleOff {{
     background-color: {BG_OVERLAY};
-    border: 2px solid {BORDER};
+    border: 1px solid {BORDER};
     border-radius: 8px;
-    padding: 7px 16px;
+    padding: 7px 14px;
     color: {TEXT_DIM};
     font-weight: 600;
     font-size: 12px;
@@ -484,20 +906,19 @@ QPushButton#toggleOff:hover {{
     color: {TEXT};
 }}
 QPushButton#toggleOn {{
-    background-color: {ACCENT};
-    border: 2px solid {ACCENT};
+    background-color: {accent_soft};
+    border: 1px solid {ACCENT};
     border-radius: 8px;
-    padding: 7px 16px;
-    color: {BTN_TEXT};
+    padding: 7px 14px;
+    color: {ACCENT};
     font-weight: 700;
     font-size: 12px;
 }}
 QPushButton#toggleOn:hover {{
-    background-color: {ACCENT_HOVER};
-    border-color: {ACCENT_HOVER};
+    background-color: {accent_soft2};
 }}
 
-/* ── Mode Selector Buttons (Self Host / Server) ── */
+/* ── Mode Selector Buttons ── */
 QPushButton#modeBtn {{
     background-color: transparent;
     border: 1px solid {BORDER};
@@ -525,7 +946,145 @@ QPushButton#modeBtnActive:hover {{
     background-color: {ACCENT_HOVER};
     border-color: {ACCENT_HOVER};
 }}
+
+/* ── Command Palette ── */
+QLineEdit#paletteSearch {{
+    background-color: transparent;
+    border: none;
+    border-bottom: 1px solid {BORDER};
+    border-radius: 0;
+    padding: 12px 14px;
+    font-size: 15px;
+    color: {TEXT};
+}}
+QLineEdit#paletteSearch:focus {{
+    border-bottom: 1px solid {ACCENT};
+}}
+QListWidget#paletteList {{
+    background-color: transparent;
+    border: none;
+    padding: 6px;
+}}
+
+/* ── Progress / Slider (future-proofing) ── */
+QProgressBar {{
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 6px;
+    text-align: center;
+    color: {TEXT_DIM};
+}}
+QProgressBar::chunk {{
+    background-color: {ACCENT};
+    border-radius: 5px;
+}}
+
+/* ── Refresh / star / invite icon buttons ── */
+QPushButton#refreshBtn {{
+    background-color: {ACCENT};
+    border: none;
+    border-radius: 9px;
+    padding: 0px;
+}}
+QPushButton#refreshBtn:hover {{
+    background-color: {ACCENT_HOVER};
+}}
+QPushButton#refreshBtn:pressed {{
+    background-color: {BG_ELEVATED};
+}}
+QPushButton#starBtn, QPushButton#starBtnActive {{
+    background-color: transparent;
+    border: none;
+    padding: 2px;
+    font-size: 17px;
+    font-weight: 700;
+}}
+QPushButton#starBtn {{
+    color: {TEXT_MUTED};
+}}
+QPushButton#starBtn:hover {{
+    color: {YELLOW};
+}}
+QPushButton#starBtnActive {{
+    color: {YELLOW};
+}}
+QPushButton#inviteBtn {{
+    background-color: {accent_soft};
+    color: {ACCENT};
+    border: 1px solid {_rgba(ACCENT, 0.38)};
+    border-radius: 8px;
+    padding: 7px 14px;
+    font-weight: 700;
+}}
+QPushButton#inviteBtn:hover {{
+    background-color: {accent_soft2};
+    border-color: {ACCENT};
+}}
+
+/* ── Room panels / tabs / chat ── */
+QFrame#chatPanel, QFrame#usersPanel, QFrame#sidePanel {{
+    background-color: {BG_SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 14px;
+}}
+QFrame#chatPanel QTextEdit, QFrame#usersPanel QListWidget {{
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+QTextEdit#chatBox, QTextEdit#activityBox {{
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+    padding: 8px;
+}}
+QLabel#roomTitle {{
+    font-size: 16px;
+    font-weight: 800;
+    color: {TEXT};
+}}
+QLabel#roomStatusPill {{
+    color: {GREEN};
+    background-color: {_rgba(GREEN, 0.12)};
+    border: 1px solid {_rgba(GREEN, 0.3)};
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 10px;
+    font-weight: 700;
+}}
+QFrame#dropOverlay {{
+    background-color: {_rgba(BG_DARK, 0.9)};
+    border: 2px dashed {ACCENT};
+    border-radius: 16px;
+}}
+QFrame#dropOverlay QLabel {{
+    background: transparent;
+}}
+
+/* ── Compact mode (descendants of a widget with compact=true) ── */
+QWidget[compact="true"] QPushButton {{
+    padding: 5px 12px;
+}}
+QWidget[compact="true"] QLineEdit, QWidget[compact="true"] QSpinBox {{
+    padding: 6px 10px;
+}}
+QWidget[compact="true"] QLabel#pageTitle {{
+    font-size: 19px;
+}}
+QWidget[compact="true"] QLabel#sectionLabel {{
+    font-size: 13px;
+}}
+QWidget[compact="true"] QFrame#card {{
+    padding: 10px;
+}}
+QWidget[compact="true"] QFrame#serverCard {{
+    border-radius: 10px;
+}}
+QWidget[compact="true"] QListWidget::item {{
+    padding: 3px 6px;
+}}
 """
 
 
 DARK_STYLE = get_style()
+LIGHT_STYLE = DARK_STYLE
