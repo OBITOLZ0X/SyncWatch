@@ -5,6 +5,16 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.1] - 2026-12-18
+
+### Fixed
+- Regular users now get the official public servers out of the box again: the client defaults to the official `syncwatch_servers.json` list (including the public Cloudflare Worker server) when no custom repository is configured, and the official server list was restored to the repository
+- Settings → SERVER LIST SOURCE is now optional: leave it blank to use the official server list, or enter your own repository/branch/path only when self-hosting
+
+### Changed
+- Self-hosters can still override the client server-list source with their own GitHub repository, branch, and JSON path (or `SYNCWATCH_SERVERS_REPO` / `SYNCWATCH_SERVERS_BRANCH` / `SYNCWATCH_SERVERS_PATH`)
+- Python server and Cloudflare Worker still require your own repository and token and never publish to the official list by default
+
 ## [2.2.0] - 2026-12-18
 
 ### Changed

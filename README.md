@@ -11,10 +11,11 @@
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
 </p>
 
-> **Bring your own server list.** SyncWatch does not hardcode anyone's GitHub
-> repository, Cloudflare account, or server endpoint. You point it at your own
-> GitHub repository's JSON server list in **Settings**, and deploy servers
-> under your own account.
+> **Just want to watch?** SyncWatch works out of the box with the official
+> public server list (including the SyncWatch Cloudflare Worker server) — no
+> setup needed. **Self-hosting?** Point the app at your own GitHub repository's
+> JSON server list in **Settings** and deploy servers under your own account.
+> No tokens, Cloudflare account IDs, or credentials are ever included.
 
 ---
 
@@ -81,19 +82,25 @@ your own copy of this project):
 
 ---
 
-## 🔧 Configure Your Own Server List
+## 🔧 Server List Configuration (Optional)
 
-SyncWatch has **no built-in public server registry**. Every user hosts their
-own list so nothing is published to someone else's repository.
+SyncWatch ships with the **official public server list** enabled by default, so
+regular users can open the app, pick a server and start watching without any
+configuration. The official list is stored in this repository's
+`syncwatch_servers.json` and includes the SyncWatch Cloudflare Worker server.
 
 ### 1. Client (this app)
 
-Open **Settings → SERVER LIST SOURCE** and enter:
+**For viewers:** do nothing — the official servers are available immediately.
+If you ever see no servers, press refresh to reload the official list.
+
+**For self-hosters:** open **Settings → SERVER LIST SOURCE** and enter:
 
 - **GitHub repository** — `owner/repo` (your own repository or fork)
 - **Branch** — e.g. `main`
 - **JSON file path** — e.g. `syncwatch_servers.json`
 
+Leave those fields blank to switch back to the official server list.
 Environment fallbacks are also supported:
 
 ```bash
@@ -102,13 +109,11 @@ SYNCWATCH_SERVERS_BRANCH=main
 SYNCWATCH_SERVERS_PATH=syncwatch_servers.json
 ```
 
-If nothing is configured, the Host tab shows setup instructions instead of
-fetching a list.
-
 ### 2. Server (`server host/` or `server/`)
 
-Configure your own repository, JSON path, branch, GitHub token, and optional
-public URL, then run the server. It registers itself in **your** repository:
+To publish your own server, configure your own repository, JSON path, branch,
+GitHub token, and optional public URL, then run the server. It registers itself
+in **your** repository only — never in the official list:
 
 ```dotenv
 SYNCWATCH_GITHUB_REPO=your-username/your-repo
@@ -120,9 +125,10 @@ SYNCWATCH_PUBLIC_URL=
 
 The server prints a setup guide when any required value is missing.
 
-### 3. Cloudflare Worker (`cloudflare/`)
+### 3. Cloudflare Worker (`cloudflare/`) — optional self-host
 
-Deploy the Worker under **your own** Cloudflare account and set:
+The official public server is already listed for all users by default. To
+deploy your own Worker under **your own** Cloudflare account: set
 
 ```text
 GITHUB_REPO=your-username/your-repo
@@ -154,8 +160,8 @@ Never commit tokens, Cloudflare account IDs, or personal endpoints.
 └─────────────┘                                  └─────────────┘
 ```
 
-1. **Server** registers itself in your `syncwatch_servers.json` on GitHub (encrypted)
-2. **Clients** fetch that list from your configured repo, measure TCP latency, sort by proximity
+1. **Server** registers itself in the server list JSON on GitHub (encrypted)
+2. **Clients** fetch the official list by default (or your own configured repo), measure TCP latency, sort by proximity
 3. **Host** creates a room → gets an `SW-...` token to share
 4. **Guests** paste the token → auto-resolve server + room, join instantly
 5. **Playback** is synced via `STATE_UPDATE` messages (play/pause/seek)

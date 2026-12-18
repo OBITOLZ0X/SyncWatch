@@ -142,12 +142,11 @@ class ServersManager:
         return setup_instructions()
 
     def fetch_servers(self, force: bool = False) -> List[Dict]:
-        """Fetch the list of public servers from the configured GitHub file.
+        """Fetch the list of public servers from GitHub.
 
-        The source repository/branch/path is configured in Settings (or via
-        SYNCWATCH_SERVERS_REPO / SYNCWATCH_SERVERS_BRANCH / SYNCWATCH_SERVERS_PATH).
-        When unconfigured, returns an empty list and records setup instructions
-        in ``last_error``.
+        Defaults to the official SyncWatch server list. A custom repository /
+        branch / path can be set in Settings (or via SYNCWATCH_SERVERS_REPO,
+        SYNCWATCH_SERVERS_BRANCH and SYNCWATCH_SERVERS_PATH).
         """
         now = time.time()
         if not force and self._cache and (now - self._cache_time) < _CACHE_DURATION:

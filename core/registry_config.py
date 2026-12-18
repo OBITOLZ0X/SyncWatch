@@ -1,12 +1,14 @@
-"""SyncWatch - configurable server registry settings.
+"""SyncWatch - server registry settings.
 
-The public server list is stored in a GitHub repository's JSON file. No
-repository is hardcoded: users configure their own repository, branch and
-file path in Settings, or via environment variables:
+By default SyncWatch fetches the official public server list from the
+SyncWatch repository. Users who host their own server can override the
+source in Settings (or via environment variables):
 
     SYNCWATCH_SERVERS_REPO     e.g. "your-name/your-repo"
     SYNCWATCH_SERVERS_BRANCH   default: "main"
     SYNCWATCH_SERVERS_PATH     default: "syncwatch_servers.json"
+
+Leave the settings blank to keep using the official server list.
 """
 from dataclasses import dataclass
 import os
@@ -16,6 +18,8 @@ ENV_REPO = "SYNCWATCH_SERVERS_REPO"
 ENV_BRANCH = "SYNCWATCH_SERVERS_BRANCH"
 ENV_PATH = "SYNCWATCH_SERVERS_PATH"
 
+# Official public server list used when no custom repository is configured.
+DEFAULT_REPO = "OBITOLZ0X/SyncWatch"
 DEFAULT_BRANCH = "main"
 DEFAULT_PATH = "syncwatch_servers.json"
 
@@ -74,6 +78,15 @@ class ServerRegistryConfig:
         return bool(self.repo)
 
     @property
+    def is_default(self) -> bool:
+        """True when using the official SyncWatch server list."""
+        return (
+            self.repo == DEFAULT_REPO
+            and self.branch == DEFAULT_BRANCH
+            and self.path == DEFAULT_PATH
+        )
+
+    @property
     def api_url(self) -> str:
         """GitHub Contents API URL (without the ref query)."""
         if not self.repo:
@@ -104,12 +117,24 @@ def resolve_server_registry_config(
     branch: str | None = None,
     path: str | None = None,
 ) -> ServerRegistryConfig:
-    """Resolve registry settings from arguments with environment fallbacks."""
+    """Resolve registry settings from arguments with environment fallbacks.
+
+    When neither an explicit repository nor ``SYNCWATCH_SERVERS_REPO`` is
+    provided, the official SyncWatch server list is used.
+    """
     repo_value = repo if (repo or "").strip() else os.environ.get(ENV_REPO, "")
     branch_value = branch if (branch or "").strip() else os.environ.get(ENV_BRANCH, "")
     path_value = path if (path or "").strip() else os.environ.get(ENV_PATH, "")
+    normalized_repo = normalize_repo(repo_value)
+    if not normalized_repo:
+        # Blank/invalid repository means "use the official server list".
+        return ServerRegistryConfig(
+            repo=DEFAULT_REPO,
+            branch=DEFAULT_BRANCH,
+            path=DEFAULT_PATH,
+        )
     return ServerRegistryConfig(
-        repo=normalize_repo(repo_value),
+        repo=normalized_repo,
         branch=normalize_branch(branch_value),
         path=normalize_path(path_value),
     )
@@ -118,9 +143,8 @@ def resolve_server_registry_config(
 def setup_instructions() -> str:
     """Return a short user-facing configuration message."""
     return (
-        "Server list is not configured. Open Settings and enter your own "
-        "GitHub repository (owner/repo), branch, and server-list JSON path "
-        "(or set SYNCWATCH_SERVERS_REPO, SYNCWATCH_SERVERS_BRANCH, and "
-        "SYNCWATCH_SERVERS_PATH). Configure server host / cloudflare with "
-        "the same repository so your server appears in your own list."
+        "Could not load the server list. Check your internet connection, or "
+        "open Settings and optionally enter your own GitHub repository "
+        "(owner/repo), branch, and server-list JSON path. Leave those fields "
+        "blank to use the official SyncWatch server list."
     )

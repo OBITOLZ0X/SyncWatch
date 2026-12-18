@@ -29,6 +29,7 @@ from core.servers_manager import ServersManager
 from core.registry_config import (
     DEFAULT_BRANCH,
     DEFAULT_PATH,
+    DEFAULT_REPO,
     ENV_BRANCH,
     ENV_PATH,
     ENV_REPO,
@@ -1021,13 +1022,15 @@ class MainWindow(QWidget):
         lay.addLayout(mpv_row)
         lay.addSpacing(12)
 
-        # ── Server list source (user's own GitHub repository) ──
-        server_lbl = QLabel("SERVER LIST SOURCE  —  YOUR GITHUB REPOSITORY")
+        # ── Server list source (optional: official servers by default) ──
+        server_lbl = QLabel("SERVER LIST SOURCE  -  OPTIONAL (LEAVE BLANK FOR OFFICIAL SERVERS)")
         server_lbl.setObjectName("fieldLabel")
         lay.addWidget(server_lbl)
 
         self.s_server_repo = QLineEdit()
-        self.s_server_repo.setPlaceholderText("owner/repo  (your own GitHub repository)")
+        self.s_server_repo.setPlaceholderText(
+            f"Blank = official ({DEFAULT_REPO})  |  or your-owner/your-repo"
+        )
         lay.addWidget(self.s_server_repo)
         lay.addSpacing(6)
 
@@ -1053,9 +1056,11 @@ class MainWindow(QWidget):
         lay.addLayout(server_row)
 
         server_hint = QLabel(
-            "SyncWatch fetches its server list from your own repository. "
-            "Use the same repository, branch, and JSON path in server host / "
-            "your Cloudflare Worker. Do not point this at someone else's repo."
+            "Leave these fields blank to use the official SyncWatch server "
+            "list. Only if you host your own server: enter your own GitHub "
+            "repository (owner/repo), branch, and JSON file path here, and "
+            "configure server host / your Cloudflare Worker with the same "
+            "values so your server appears in your own list."
         )
         server_hint.setObjectName("infoLabel")
         server_hint.setWordWrap(True)
@@ -1135,8 +1140,13 @@ class MainWindow(QWidget):
         s.setValue("vlc_path", self.s_vlc.text().strip())
         s.setValue("mpv_path", self.s_mpv.text().strip())
         repo = self.s_server_repo.text().strip()
-        branch = self.s_server_branch.text().strip() or DEFAULT_BRANCH
-        path = self.s_server_path.text().strip() or DEFAULT_PATH
+        if repo:
+            branch = self.s_server_branch.text().strip() or DEFAULT_BRANCH
+            path = self.s_server_path.text().strip() or DEFAULT_PATH
+        else:
+            # Blank repository = official server list with its defaults.
+            branch = DEFAULT_BRANCH
+            path = DEFAULT_PATH
         s.setValue("servers_repo", repo)
         s.setValue("servers_branch", branch)
         s.setValue("servers_path", path)
@@ -1156,20 +1166,17 @@ class MainWindow(QWidget):
             s.setValue("last_room_name", room_name)
 
     def _on_save(self):
+        entered_repo = self.s_server_repo.text().strip()
         self._save_settings()
         cfg = self._servers_manager.config
-        if cfg.repo:
+        if entered_repo:
             self.s_server_repo.setText(cfg.repo)
+        else:
+            self.s_server_repo.setText("")
         self.s_server_branch.setText(cfg.branch)
         self.s_server_path.setText(cfg.path)
         QMessageBox.information(self, "Settings", "Settings saved.")
-        if self._servers_manager.is_configured():
-            self._refresh_server_list(force=True)
-        elif not self._scanning:
-            self._all_servers = []
-            self._clear_server_cards()
-            self._server_list_stack.setCurrentIndex(1)
-            self._server_info_label.setText(self._servers_manager.setup_instructions())
+        self._refresh_server_list(force=True)
 
     def _set_theme(self, name: str):
         styles.set_theme(name)
