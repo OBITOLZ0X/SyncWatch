@@ -116,7 +116,6 @@ def build(dist_temp: str, build_temp: str, lua_script: str, lua_mpv: str, onefil
         f"--distpath={dist_temp}",
         f"--workpath={build_temp}",
         "--specpath", SCRIPT_DIR,
-        "--collect-all", "pyngrok",
         "--collect-all", "certifi",
         "--hidden-import", "cryptography",
         "--hidden-import", "certifi",

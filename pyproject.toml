@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "syncwatch"
-version = "2.0.3"
+version = "2.1.0"
 description = "Watch Together, Perfectly Synced — synchronized video watching with friends"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -25,7 +25,6 @@ classifiers = [
 dependencies = [
     "PySide6>=6.5.0",
     "websockets>=12.0",
-    "pyngrok>=7.0.0",
     "cryptography>=42.0.0",
     "python-dotenv>=1.0.0",
     "certifi>=2024.2.2",

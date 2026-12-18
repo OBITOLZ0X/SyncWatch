@@ -5,6 +5,20 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] — 2026-12-18
+
+### Added
+- Cloudflare Workers + Durable Object server (`cloudflare/`) with the same room protocol
+- IPv4 and IPv6 address display for server cards, with masked octets/groups and port
+
+### Changed
+- Public server discovery now points to the Cloudflare Worker endpoint
+- Server registration publishes both IPv4 and IPv6 addresses for the endpoint
+
+### Removed
+- legacy tunneling support and its dependency from the client and server
+- The stopped self-hosted tunnel server entry from `syncwatch_servers.json`
+
 ## [2.0.3] — 2026-08-30
 
 ### Changed

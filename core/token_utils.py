@@ -1,8 +1,8 @@
 """
 SyncWatch - Token encoding/decoding for room sharing.
 
-Encodes ngrok WebSocket URLs into compact, deterministic tokens
-using AES-256-GCM so end users never see the raw tunnel address.
+Encodes WebSocket URLs into compact, deterministic tokens
+using AES-256-GCM so end users never see the raw server address.
 
 v2 improvements over v1:
   - Deterministic: same URL always produces the same token.
@@ -23,22 +23,18 @@ _NONCE_LEN = 12
 # ── v2: fixed key, deterministic nonce ────────────────────
 _KEY = hashlib.sha256(_MASTER_SECRET).digest()
 
-# Known prefixes / suffixes stripped to shrink the encrypted payload.
+# Known URL prefixes stripped to shrink the encrypted payload.
 _URL_PREFIXES = ["wss://", "ws://", "https://", "http://"]
-_URL_SUFFIX = ".ngrok-free.app"
 
 
 def _compress_url(url: str) -> tuple:
-    """Strip known prefix/suffix → (flags_byte, compressed_str)."""
+    """Strip a known URL prefix -> (flags_byte, compressed_str)."""
     flags = 0
     for i, pfx in enumerate(_URL_PREFIXES):
         if url.startswith(pfx):
             flags |= (i + 1)   # 1..4
             url = url[len(pfx):]
             break
-    if url.endswith(_URL_SUFFIX):
-        flags |= 0x10
-        url = url[: -len(_URL_SUFFIX)]
     return flags, url
 
 
@@ -46,8 +42,6 @@ def _decompress_url(flags: int, compressed: str) -> str:
     pfx_idx = flags & 0x0F
     if 1 <= pfx_idx <= len(_URL_PREFIXES):
         compressed = _URL_PREFIXES[pfx_idx - 1] + compressed
-    if flags & 0x10:
-        compressed += _URL_SUFFIX
     return compressed
 
 

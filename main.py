@@ -6,7 +6,7 @@ import os
 import logging
 
 # Fix for PyInstaller --windowed mode: sys.stdout/stderr are None,
-# which crashes libraries (e.g. pyngrok) that write to them.
+# which crashes libraries that write to them.
 if getattr(sys, "frozen", False):
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w")
@@ -38,8 +38,7 @@ logging.basicConfig(
 )
 
 # Silence noisy third-party loggers that leak sensitive URLs and paths
-for _name in ("pyngrok", "pyngrok.ngrok", "pyngrok.process", "pyngrok.process.ngrok",
-              "websockets", "websockets.server", "websockets.client"):
+for _name in ("websockets", "websockets.server", "websockets.client"):
     logging.getLogger(_name).setLevel(logging.ERROR)
 
 from PySide6.QtWidgets import QApplication

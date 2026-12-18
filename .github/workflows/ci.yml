@@ -41,7 +41,7 @@ jobs:
         run: |
           python -c "
           from core.token_utils import encode_token, decode_token
-          url='wss://example.ngrok-free.app'
+          url='wss://example.com'
           tok=encode_token(url)
           assert decode_token(tok)==url, 'token roundtrip failed'
           print(f'Token OK: {tok[:20]}...')

@@ -26,9 +26,8 @@ import platform
 APP_NAME = "SyncWatchServer"
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-# Handle both file names: "server host.py" (with space, legacy Windows) and "server.py"
-_candidates = [os.path.join(SCRIPT_DIR, "server host.py"), os.path.join(SCRIPT_DIR, "server.py")]
-ENTRY = next((p for p in _candidates if os.path.isfile(p)), _candidates[1])
+_candidates = [os.path.join(SCRIPT_DIR, "server.py"), os.path.join(SCRIPT_DIR, "server host.py")]
+ENTRY = next((p for p in _candidates if os.path.isfile(p)), _candidates[0])
 OUTPUT_DIR = os.path.join(SCRIPT_DIR, APP_NAME)
 DIST_TEMP = os.path.join(SCRIPT_DIR, "_build_server_dist")
 BUILD_TEMP = os.path.join(SCRIPT_DIR, "_build_server_work")
@@ -75,7 +74,6 @@ def build():
         f"--distpath={DIST_TEMP}",
         f"--workpath={BUILD_TEMP}",
         "--specpath", SCRIPT_DIR,
-        "--collect-all", "pyngrok",
         "--collect-all", "certifi",
         "--hidden-import", "cryptography",
         "--hidden-import", "certifi",
@@ -132,7 +130,6 @@ def package():
     print("\n  Tips:")
     print("    - Copy .env.example to .env and fill tokens:")
     print("        SYNCWATCH_GITHUB_TOKEN=ghp_xxx")
-    print("        SYNCWATCH_NGROK_TOKEN=xxx")
     print("        SYNCWATCH_PORT=8765")
     print("    - Then run: ./server  (Linux)  or  server.exe (Windows)")
 

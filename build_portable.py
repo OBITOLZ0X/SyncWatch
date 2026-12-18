@@ -27,7 +27,7 @@ APP_NAME = "SyncWatch"
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(SCRIPT_DIR)  # parent of SyncWatch/
 ENTRY = os.path.join(SCRIPT_DIR, "main.py")
-ICON = os.path.join(ROOT_DIR, "SyncWatch.ico")
+ICON = os.path.join(SCRIPT_DIR, "SyncWatch.ico")
 LUA_SCRIPT = os.path.join(SCRIPT_DIR, "resources", "syncwatch_osd.lua")
 OUTPUT_DIR = os.path.join(ROOT_DIR, "SyncWatchLz")
 LICENSE  = os.path.join(SCRIPT_DIR, "LICENSE")
@@ -65,7 +65,6 @@ def build():
         f"--workpath={BUILD_TEMP}",
         "--specpath", SCRIPT_DIR,
         # Collect all necessary packages
-        "--collect-all", "pyngrok",
         "--hidden-import", "cryptography",
         *add_data,
         ENTRY,

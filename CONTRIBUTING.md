@@ -36,7 +36,7 @@ python main.py
 
 ```python
 from core.token_utils import encode_token, decode_token
-url = "wss://example.ngrok-free.app"
+url = "wss://example.com"
 assert decode_token(encode_token(url)) == url
 ```
 

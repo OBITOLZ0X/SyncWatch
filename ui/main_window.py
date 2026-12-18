@@ -2,7 +2,7 @@
 SyncWatch - Main window with tabbed Host / Join / Settings panels.
 
 Uses QSettings for persistent storage instead of a JSON file.
-Supports creating rooms on external servers only (no self-hosting with ngrok).
+Supports creating rooms on external servers only (no self-hosting).
 """
 import logging
 from threading import Thread
@@ -21,6 +21,7 @@ from .room_window import RoomWindow
 from core.client import SyncClient
 from core.vlc_controller import VLCController
 from core.mpv_controller import MPVController
+from core.display import server_display_addr
 from core.token_utils import decode_token, encode_server_token
 from core.paths import get_settings_path
 from core.servers_manager import ServersManager
@@ -209,18 +210,8 @@ class ServerCard(QFrame):
         status_str = server_data.get("status", "unknown")
         is_online = status_str == "online" and isinstance(ping_ms, (int, float)) and ping_ms >= 0
 
-        # IP display
-        host_ip = server_data.get("host", "")
-        url = server_data.get("url", "")
-        ip_parts = host_ip.split(".")
-        if len(ip_parts) == 4 and all(p.isdigit() for p in ip_parts):
-            ip_text = f"{ip_parts[0]}.{ip_parts[1]}.***.***"
-        elif host_ip:
-            ip_text = host_ip
-        else:
-            ip_text = url.split("://")[-1].split("/")[0] if url else "?"
-
-        port = server_data.get("port", 8765)
+        # Address display
+        ip_text = server_display_addr(server_data)
         country_code = server_data.get("country_code", "??")
 
         # Layout
@@ -241,7 +232,7 @@ class ServerCard(QFrame):
         info_col = QVBoxLayout()
         info_col.setSpacing(2)
 
-        self._ip_label = QLabel(f"{ip_text}:{port}")
+        self._ip_label = QLabel(ip_text)
         self._ip_label.setFont(QFont("Segoe UI", 13, QFont.Bold))
         self._ip_label.setStyleSheet(f"color: {styles.TEXT}; background: transparent;")
         info_col.addWidget(self._ip_label)
@@ -827,12 +818,16 @@ class MainWindow(QWidget):
             country_code = srv.get("country_code", country[:2].upper() if len(country) >= 2 else "??")
             host_ip = srv.get("host", "")
             url = srv.get("url", "")
+            ipv4 = srv.get("ipv4", "")
+            ipv6 = srv.get("ipv6", "")
 
             # Apply search filter
             if search_text:
                 if (search_text not in country.lower()
                         and search_text not in url.lower()
-                        and search_text not in host_ip):
+                        and search_text not in host_ip.lower()
+                        and search_text not in ipv4.lower()
+                        and search_text not in ipv6.lower()):
                     continue
 
             card = ServerCard(srv)
@@ -866,21 +861,6 @@ class MainWindow(QWidget):
     def _on_card_selected(self, srv: dict):
         """Handle selection of a server card."""
         self._selected_server = srv
-        url = srv.get("url", "")
-        country = srv.get("country", "Unknown")
-        country_code = srv.get("country_code", "??")
-        ping_ms = srv.get("ping_ms", -1)
-        rooms = srv.get("rooms")
-        host_ip = srv.get("host", "")
-        url = srv.get("url", "")
-        ip_parts = host_ip.split(".")
-        port = srv.get("port", 8765)
-        if len(ip_parts) == 4 and all(p.isdigit() for p in ip_parts):
-            ip_text = f"{ip_parts[0]}.{ip_parts[1]}.***.***"
-        elif host_ip:
-            ip_text = host_ip
-        else:
-            ip_text = url.split("://")[-1].split("/")[0] if url else "?"
 
         # Update selection highlight on cards
         self._update_card_selection(srv)

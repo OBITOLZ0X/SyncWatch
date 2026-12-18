@@ -23,6 +23,8 @@ from urllib.request import Request, urlopen
 from urllib.error import URLError
 import ssl
 
+from core.display import resolve_host_ips, server_display_addr
+
 log = logging.getLogger(__name__)
 
 # ── SSL handling for Windows (CERTIFICATE_VERIFY_FAILED fix) ──
@@ -257,14 +259,8 @@ class ServersManager:
             country = srv.get("country", "Unknown")
             country_code = srv.get("country_code", "??")
 
-            # Build a display label from the host IP (masked)
-            ip_parts = host_ip.split(".")
-            if len(ip_parts) == 4 and all(p.isdigit() for p in ip_parts):
-                display_ip = f"{ip_parts[0]}.{ip_parts[1]}.*.*"
-            elif host_ip:
-                display_ip = host_ip
-            else:
-                display_ip = url.split("://")[-1].split("/")[0] if url else "?"
+            # Build a display label from the stored/resolved IP addresses
+            display_ip = server_display_addr(srv)
 
             if progress_callback:
                 progress_callback(
@@ -330,14 +326,8 @@ class ServersManager:
             country = srv.get("country", "Unknown")
             country_code = srv.get("country_code", "??")
 
-            # Build a display label from the host IP (masked)
-            ip_parts = host_ip.split(".")
-            if len(ip_parts) == 4 and all(p.isdigit() for p in ip_parts):
-                display_ip = f"{ip_parts[0]}.{ip_parts[1]}.*.*"
-            elif host_ip:
-                display_ip = host_ip
-            else:
-                display_ip = url.split("://")[-1].split("/")[0] if url else "?"
+            # Build a display label from the stored/resolved IP addresses
+            display_ip = server_display_addr(srv)
 
             # Measure TCP ping
             ping_ms = self._measure_tcp_ping(srv)
@@ -429,32 +419,42 @@ class ServersManager:
             else:
                 port = srv.get("port", 8765)
 
-        try:
-            # Resolve DNS once up front so we work with the IP directly
-            try:
-                resolved = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
-                ip = resolved[0][4][0]
-            except Exception:
-                ip = host  # fallback to hostname
+        # Resolve both address families once up front, keeping any addresses
+        # already published by the server (e.g. when the local resolver has
+        # no IPv6 connectivity but the server entry does).
+        resolved_v4, resolved_v6 = resolve_host_ips(host, port)
+        ipv4 = resolved_v4 or str(srv.get("ipv4") or "")
+        ipv6 = resolved_v6 or str(srv.get("ipv6") or "")
+        srv["ipv4"] = ipv4
+        srv["ipv6"] = ipv6
 
-            best_ms = 9999  # sentinel
+        candidates = [ip for ip in (ipv4, ipv6) if ip] or [host]
+        best_ms = 9999  # sentinel
+        for ip in candidates:
+            family = socket.AF_INET6 if ":" in ip else socket.AF_INET
             for _attempt in range(3):
+                sock = None
                 try:
-                    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                    sock = socket.socket(family, socket.SOCK_STREAM)
                     sock.settimeout(3.0)
                     start = time.perf_counter()
                     result = sock.connect_ex((ip, port))
                     elapsed = (time.perf_counter() - start) * 1000
-                    sock.close()
                     if result == 0 and elapsed < best_ms:
                         best_ms = elapsed
                 except Exception:
                     pass
-
+                finally:
+                    if sock is not None:
+                        try:
+                            sock.close()
+                        except Exception:
+                            pass
             if best_ms < 9999:
-                return int(best_ms)
-        except Exception:
-            pass
+                break
+
+        if best_ms < 9999:
+            return int(best_ms)
         return None
 
     def _query_single_server_rooms(self, srv: Dict) -> None:
@@ -602,8 +602,8 @@ class ServersManager:
     def _check_servers(self, servers: List[Dict]) -> List[Dict]:
         """Check connectivity and measure ping for each server.
         
-        Pings use the *connection URL* (ngrok/domain) not the raw IP,
-        because the raw IP may be firewalled while the tunnel works.
+        Pings use the public connection URL rather than the stored address,
+        because the server may only be reachable through that endpoint.
         """
         import re as _re
         results = [None] * len(servers)
@@ -620,7 +620,7 @@ class ServersManager:
                     rest = rest[len(prefix):]
                     break
 
-            # Extract hostname:port from the public connection URL (ngrok/domain)
+            # Extract hostname:port from the public connection URL
             if ":" in rest and rest.split(":")[1].split("/")[0].isdigit():
                 # Explicit port in URL
                 host = rest.split(":")[0]

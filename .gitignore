@@ -66,8 +66,6 @@ server host/.env
 *.key
 *.pem
 *.token
-ngrok.log
-ngrok.yml
 
 # ── Release artifacts ──
 *.tar.gz

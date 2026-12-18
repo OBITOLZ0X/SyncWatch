@@ -755,16 +755,14 @@ class SyncWatchServer:
     """Multi-room WebSocket server that manages many rooms."""
 
     def __init__(self, host: str = "0.0.0.0", port: int = 8765,
-                 github_token: str = "", ngrok_token: str = ""):
+                 github_token: str = ""):
         self.host = host
         self.port = port
         self.github_token = github_token
-        self.ngrok_token = ngrok_token
         self._rooms: Dict[str, Room] = {}
         self._server = None
         self._public_url: str = ""
         self._country: str = "Unknown"
-        self._ngrok_manager = None
 
     def get_public_ip(self) -> str:
         """Get the server's public IP address."""
@@ -853,19 +851,22 @@ class SyncWatchServer:
             log.info("No GitHub token provided — skipping server registration")
             return
 
-        # Use ngrok URL if tunnel was started, otherwise fall back to public IP
+        # Use the configured public URL if set, otherwise fall back to public IP
         if not self._public_url:
             self._public_url = f"ws://{self.get_public_ip()}:{self.port}"
         self._country = self.get_country()
 
         # Resolve public IP once (cache it to avoid repeated HTTP calls)
         public_ip = self.get_public_ip()
+        is_v6 = ":" in public_ip
 
         server_entry = {
             "url": self._public_url,
             "country": self._country,
             "port": self.port,
             "host": public_ip,
+            "ipv4": "" if is_v6 else public_ip,
+            "ipv6": public_ip if is_v6 else "",
             "status": "online",
             "last_seen": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }
@@ -1219,40 +1220,9 @@ class SyncWatchServer:
         except Exception as e:
             log.error("Global handler error: %s", e)
 
-    async def start_ngrok_tunnel(self):
-        """Start ngrok tunnel to bypass NAT."""
-        if not self.ngrok_token:
-            return None
-        try:
-            from pyngrok import ngrok, conf
-            log.info("Starting ngrok tunnel\u2026")
-            pyngrok_config = conf.get_default()
-            pyngrok_config.auth_token = self.ngrok_token
-            tunnel = ngrok.connect(self.port, "http", pyngrok_config=pyngrok_config)
-            raw_url = tunnel.public_url
-            # Convert HTTP to WS
-            if raw_url.startswith("https://"):
-                ws_url = "wss://" + raw_url[8:]
-            elif raw_url.startswith("http://"):
-                ws_url = "ws://" + raw_url[7:]
-            else:
-                ws_url = raw_url
-            log.info("ngrok tunnel: %s", ws_url)
-            self._ngrok_manager = tunnel
-            self._public_url = ws_url  # override with ngrok public URL
-            return ws_url
-        except ImportError:
-            log.warning("pyngrok not installed. Install with: pip install pyngrok")
-        except Exception as e:
-            log.warning("Failed to start ngrok tunnel: %s", e)
-        return None
-
     async def start(self):
         """Start the multi-room WebSocket server."""
-        # Start ngrok tunnel if configured (bypasses NAT for remote access)
-        if self.ngrok_token:
-            await self.start_ngrok_tunnel()
-        # Register on GitHub (with ngrok URL if available, otherwise public IP)
+        # Register on GitHub with the server's public address
         self.register_on_github()
 
         self._server = await websockets.serve(
@@ -1280,17 +1250,6 @@ class SyncWatchServer:
         # Remove from GitHub
         self.remove_from_github()
 
-        # Stop ngrok tunnel
-        if self._ngrok_manager:
-            try:
-                from pyngrok import ngrok
-                ngrok.disconnect(self._ngrok_manager.public_url)
-                ngrok.kill()
-                log.info("ngrok tunnel stopped")
-            except Exception:
-                pass
-            self._ngrok_manager = None
-
         if self._server:
             self._server.close()
             await self._server.wait_closed()
@@ -1310,17 +1269,12 @@ def main():
                         default=os.environ.get("SYNCWATCH_GITHUB_TOKEN", ""),
                         dest="github_token_flag",
                         help="GitHub token for server registration")
-    parser.add_argument("--ngrok-token", "-n", type=str,
-                        default=os.environ.get("SYNCWATCH_NGROK_TOKEN", ""),
-                        dest="ngrok_token_flag",
-                        help="ngrok token for public tunnel (bypasses NAT)")
     # Parse known args first to avoid positional/flag conflicts
     args, remaining = parser.parse_known_args()
 
     # Use flags by default
     final_port = args.port_flag
     final_github_token = args.github_token_flag
-    final_ngrok_token = args.ngrok_token_flag
 
     # Parse remaining as positional (port first, then github token)
     # This allows: python server.py 8765 TOKEN
@@ -1342,7 +1296,6 @@ def main():
         host=args.host,
         port=final_port,
         github_token=final_github_token,
-        ngrok_token=final_ngrok_token,
     )
 
     try:

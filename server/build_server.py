@@ -74,7 +74,6 @@ def build():
         f"--distpath={DIST_TEMP}",
         f"--workpath={BUILD_TEMP}",
         "--specpath", SCRIPT_DIR,
-        "--collect-all", "pyngrok",
         "--collect-all", "certifi",
         "--hidden-import", "cryptography",
         "--hidden-import", "certifi",
@@ -131,7 +130,6 @@ def package():
     print("\n  Tips:")
     print("    - Copy .env.example to .env and fill tokens:")
     print("        SYNCWATCH_GITHUB_TOKEN=ghp_xxx")
-    print("        SYNCWATCH_NGROK_TOKEN=xxx")
     print("        SYNCWATCH_PORT=8765")
     print("    - Then run: ./server  (Linux)  or  server.exe (Windows)")
 

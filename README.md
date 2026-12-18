@@ -116,7 +116,7 @@ This will:
 - **💬 Built-in Chat** — Real-time chat with mute, permissions, kick/host-transfer
 - **🎨 Modern UI** — Dark theme, responsive layout, animated spinners, GIF support
 - **🔒 Permissions** — Host can grant/revoke: chat, kick, make-ready, mute
-- **📡 NAT Bypass** — Optional ngrok tunneling for self-hosted servers behind NAT
+- **☁️ Cloudflare Hosting** — Public server runs on Cloudflare Workers + Durable Objects (global anycast)
 - **🪶 Lightweight** — Pure Python + PySide6, <50MB portable builds
 - **🖥️ Cross-Platform** — Windows 10/11 & Linux (x86_64, ARM64)
 
@@ -138,7 +138,7 @@ This will:
 ┌─────────────┐        WebSocket (wss://)        ┌─────────────┐
 │  SyncWatch  │ ◄──────────────────────────────► │   Server    │
 │   Client    │        Encrypted Room Token      │  (Python)   │
-│  (VLC/MPV)  │  ───  Chat / Sync / Control  ──►│  + ngrok    │
+│  (VLC/MPV)  │  ───  Chat / Sync / Control  ──►│ Cloudflare  │
 └─────────────┘                                  └──────┬──────┘
                                                         │
                                                syncwatch_servers.json
@@ -178,9 +178,13 @@ SyncWatch/
 │   ├── syncwatch_osd.lua
 │   └── syncwatch_osd_mpv.lua
 ├── server/               # Standalone sync server
-│   ├── server.py         # Multi-room WebSocket server (+ ngrok)
+│   ├── server.py         # Multi-room WebSocket server
 │   ├── build_server.py   # PyInstaller build for server
 │   └── .env.example      # Config template
+├── cloudflare/           # Cloudflare Workers + Durable Object server
+│   ├── src/              # Worker, hub and room protocol
+│   ├── tests/            # End-to-end server tests
+│   └── wrangler.jsonc    # Worker configuration
 ├── scripts/              # One-line installers
 │   ├── install.sh        # Linux (curl | bash)
 │   └── install.ps1       # Windows (irm | iex)
@@ -224,6 +228,17 @@ cd server
 cp .env.example .env   # edit tokens
 pip install -r requirements.txt
 python server.py --port 8765
+```
+
+### Deploy the Cloudflare Worker
+
+The public SyncWatch server runs on Cloudflare Workers with a Durable Object hub:
+
+```bash
+cd cloudflare
+npm install
+npx wrangler deploy
+npx wrangler secret put GITHUB_TOKEN   # token used to register the server in syncwatch_servers.json
 ```
 
 ### Build Portable Executables
@@ -272,7 +287,7 @@ MIT © [OBITOLZ0X](https://github.com/OBITOLZ0X) — See [LICENSE](LICENSE).
 
 - [PySide6](https://doc.qt.io/qtforpython/) — Qt for Python
 - [websockets](https://websockets.readthedocs.io/) — WebSocket library
-- [pyngrok](https://pyngrok.readthedocs.io/) — NAT tunneling
+- [Cloudflare Workers](https://workers.cloudflare.com/) — Public server hosting
 - [VLC](https://www.videolan.org/) & [MPV](https://mpv.io/) — Media players
 
 <p align="center"><sub>Built with ❤️ for friends who love watching together.</sub></p>
