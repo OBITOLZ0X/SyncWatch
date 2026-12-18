@@ -8,6 +8,10 @@ from typing import Dict, Any
 
 class MsgType:
     """All message types for client-server communication."""
+    PROTOCOL_VERSION = 2
+    SERVER_CAPABILITIES = ("clock", "sched", "batch")
+    CLIENT_CAPABILITIES = ("clock", "sched", "batch")
+
     # Client -> Server
     JOIN = "join"
     STATE_UPDATE = "state_update"
@@ -37,6 +41,8 @@ class MsgType:
     ERROR = "error"
     ALL_READY = "all_ready"
     USER_LIST = "user_list"
+    PONG = "pong"
+    BATCH = "batch"
 
     # Server cleanup (client -> server)
     CLEANUP_REQUEST = "cleanup_request"

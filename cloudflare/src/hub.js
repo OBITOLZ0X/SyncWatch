@@ -1,7 +1,7 @@
 // Multi-room hub Durable Object — port of SyncWatchServer in "server host/server.py".
 // A single Hub instance owns all rooms and their WebSocket connections.
 import { DurableObject } from 'cloudflare:workers';
-import { MsgType, encode } from './protocol.js';
+import { MsgType, encode, PROTOCOL_VERSION, SERVER_CAPABILITIES } from './protocol.js';
 import { Room, toInt } from './room.js';
 
 // The server-list location is configured by the deployer (your own GitHub repo).
@@ -336,6 +336,10 @@ export class Hub extends DurableObject {
               users: r.users.size,
               max_users: r.maxUsers,
             })),
+            server_ts: Date.now(),
+            client_ts: msg.client_ts ?? null,
+            proto: PROTOCOL_VERSION,
+            caps: SERVER_CAPABILITIES,
           }),
         );
         try {
@@ -401,7 +405,13 @@ export class Hub extends DurableObject {
         console.log(`[${roomName}] Room created by '${username}'`);
       }
 
-      await room.handleConnection(ws, reader, username, password, isHost);
+      const clientInfo = {
+        caps: Array.isArray(msg.caps) ? msg.caps.filter((c) => typeof c === 'string') : [],
+        rtt_ms: msg.rtt_ms ?? 0,
+        client_ts: msg.client_ts,
+        proto: msg.proto ?? 1,
+      };
+      await room.handleConnection(ws, reader, username, password, isHost, clientInfo);
     } catch (e) {
       console.warn('Global handler error:', e?.message || e);
     } finally {

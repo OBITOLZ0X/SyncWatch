@@ -1,4 +1,8 @@
-// SyncWatch protocol constants — mirrors core/protocol.py and server host/server.py
+// SyncWatch protocol constants — mirrors core/protocol.py and server/server.py
+export const PROTOCOL_VERSION = 2;
+export const SERVER_CAPABILITIES = Object.freeze(['clock', 'sched', 'batch']);
+export const CLIENT_CAPABILITIES = Object.freeze(['clock', 'sched', 'batch']);
+
 export const MsgType = Object.freeze({
   JOIN: 'join',
   STATE_UPDATE: 'state_update',
@@ -25,6 +29,8 @@ export const MsgType = Object.freeze({
   CHAT_MUTED: 'chat_muted',
   ERROR: 'error',
   ALL_READY: 'all_ready',
+  PONG: 'pong',
+  BATCH: 'batch',
 
   CLEANUP_REQUEST: 'cleanup_request',
   CLEANUP_RESPONSE: 'cleanup_response',

@@ -5,6 +5,30 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-12-18
+
+### Added
+- Sync protocol v2 (backward-compatible, additive fields): servers advertise `proto=2` and capabilities `clock`, `sched`, `batch` in `welcome` and `room_count_response`; legacy clients and servers keep working in v1 compatibility mode
+- Clock synchronization without extra requests: existing JOIN and 1-second heartbeat messages carry `client_ts` / `rtt_ms`, and `welcome` / `pong` echo them with `server_ts`; the client picks the lowest-RTT sample from the last 8 to set its clock offset
+- Scheduled synchronized playback: `sync` now includes `server_ts`, monotonic `seq`, `paused`, `set_by`, `play_at`, and anchored `position`; the server computes an adaptive lead (`120–650 ms`) when playback starts, clients pre-seek while paused and unpause exactly at `play_at`
+- Server-driven timeline authority: host play/pause/seek and all-ready auto-start emit scheduled SYNC; v2 clients also receive the authoritative echo of their own action; non-host heartbeats never overwrite the timeline and only trigger drift correction when the server timeline has drifted
+- Client→server batching: events sent within ~15 ms are merged into one `batch` frame; heartbeat `client_ts` is re-stamped at flush time so RTT measurements stay accurate
+- Server→client batching and slow-client coalescing for v2 clients: bursts within ~20 ms are merged into one `batch` frame, and stale queued `sync` / `pong` messages are coalesced; legacy clients still receive raw frames only
+- Non-blocking per-client writer queues in the Python server (bounded queues, send timeout) so one slow socket cannot stall the room or other broadcasts
+- Event-driven MPV controller and non-blocking VLC controller: cross-thread property updates, persistent HTTP connection and worker thread for VLC polling/commands, extrapolated position, async seek verification, soft playback-rate drift correction with hard-seek fallback, and playback rate reset
+- Room window timeline coalescing (latest `seq` wins), scheduled-play timer, local soft drift correction (rate ±5%, hard seek above 1.5 s), heartbeat suppression during sync/safety windows, and a diagnostics tooltip (`Protocol`, caps, clock RTT, sync `seq`, batches, dropped frames)
+- Real WebSocket round-trip latency for server scanning: `ping_ms` is measured around the existing `room_count_request` → `room_count_response` exchange on the same connection (no extra requests), and is used for sorting in sequential and parallel scans
+
+### Changed
+- Python server and Cloudflare Worker protocol v2 parity: incoming `batch` envelopes, `pong` clock replies, v2 actor SYNC echo, adaptive scheduling and drift correction; Worker remains a single global Durable Object with no additional incoming requests
+- Client User-Agent updated to `SyncWatch/2.3`
+
+### Fixed
+- Python server message constants now include `ready_all` / `unready_all` so host bulk-ready actions no longer fail at runtime
+
+### Compatibility
+- Legacy clients connecting to v2 servers receive the original raw message shapes and are excluded from sender SYNC as before; v2 clients automatically fall back to legacy behavior on servers that do not advertise `sched` / `batch` / `clock` (including the old deployed France Worker)
+
 ## [2.2.2] - 2026-12-18
 
 ### Changed

@@ -20,17 +20,37 @@ client ──wss──► Worker (src/index.js) ──► Hub Durable Object (sr
 - `src/hub.js` — WebSocket upgrade, JOIN/ROOM_COUNT dispatch, GitHub server
   registration (your configured repo/branch/path), `cleanup_request` handler,
   and the AES-256-GCM helpers compatible with `core/token_utils.py`.
-- `src/room.js` — Room state machine: sync/play/pause/heartbeat drift
-  correction, chat, ready flow, kick, permissions, mute, host transfer,
-  `ready_all` / `unready_all` (taken from `core/server.py`).
-- `src/protocol.js` — message types and JSON helpers.
+- `src/room.js` — Room state machine: protocol v2 clock-synced timeline
+  (`server_ts` / `seq` / `play_at`), scheduled playback, adaptive lead, drift
+  correction, server→client batching + slow-client coalescing, chat, ready
+  flow, kick, permissions, mute, host transfer, `ready_all` / `unready_all`.
+  Legacy clients keep the original raw frame behaviour.
+- `src/protocol.js` — message types, protocol version/capabilities and JSON helpers.
 
-The protocol is byte-for-byte compatible with the Python server, so the
-SyncWatch client can connect directly with your own worker URL:
+The protocol is byte-for-byte compatible with the Python server for legacy
+messages, and protocol v2 fields are strictly additive, so the SyncWatch client
+can connect directly with your own worker URL. Older deployed Workers that do
+not advertise v2 capabilities keep working in client compatibility mode:
 
 ```
 wss://<your-worker>.<your-subdomain>.workers.dev
 ```
+
+### Protocol v2 & quota notes
+
+- `welcome` and `room_count_response` advertise `proto: 2` and
+  `caps: ["clock", "sched", "batch"]`. Clients only enable clock sync,
+  scheduled playback and batching when these capabilities are present.
+- Clock samples are piggybacked on the existing JOIN and heartbeat
+  (`state_update` heartbeat) messages; `pong` replies echo `client_ts` with
+  `server_ts`. No extra incoming messages are sent per client.
+- v2 clients may send `{"type": "batch", "messages": [...]}`; each inner
+  message is processed in order. The Worker merges outgoing bursts within
+  ~20 ms into one `batch` frame for v2 clients and coalesces stale queued
+  `sync`/`pong` messages. Legacy clients still receive raw frames only.
+- Every incoming WebSocket message (including each message inside an incoming
+  `batch` frame, but not outgoing server frames) still counts as one Durable
+  Object request, so heartbeat frequency and free-plan limits are unchanged.
 
 ## Configuration
 
@@ -103,6 +123,18 @@ python tests/e2e_test.py wss://<your-worker>.<your-subdomain>.workers.dev
 Covers join validation, room creation, file info, ready / all-ready, play +
 seek sync, heartbeat drift correction, chat, mute user/chat, kick, host
 transfer (`room_token`), room deletion and room count.
+
+Run the protocol v2 + legacy compatibility suite against either the Worker or
+the Python server:
+
+```powershell
+python tests/v2_test.py wss://<your-worker>.<your-subdomain>.workers.dev
+python tests/v2_test.py ws://127.0.0.1:8765
+```
+
+It verifies clock echo, incoming/outgoing batching, scheduled playback ordering
+and adaptive lead, host/non-host heartbeat rules, drift correction cooldown,
+legacy raw-frame delivery, kick and host transfer.
 
 ## Free-plan notes
 

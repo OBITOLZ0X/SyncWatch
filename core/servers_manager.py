@@ -161,7 +161,7 @@ class ServersManager:
         try:
             req = Request(
                 self._config.raw_url,
-                headers={"User-Agent": "SyncWatch/2.0"},
+                headers={"User-Agent": "SyncWatch/2.3"},
             )
             # Try with SSL context (fixes Windows/Linux CERTIFICATE_VERIFY_FAILED)
             # Strategy: try all contexts until one works; unverified always last
@@ -403,6 +403,57 @@ class ServersManager:
         self._cache_time = time.time()
         return final_servers
 
+    @staticmethod
+    def _rtt_to_ping_ms(rtt_ms: float) -> int:
+        """Convert a measured WebSocket round trip into a non-negative ping value."""
+        try:
+            value = float(rtt_ms)
+        except (TypeError, ValueError):
+            return 0
+        if value != value or value < 0:
+            return 0
+        return int(round(value))
+
+    @staticmethod
+    def _room_count_query_once(url: str) -> Tuple[dict, float]:
+        """Run one room_count_request/room_count_response exchange.
+
+        Returns ``(response_dict, rtt_ms)`` where ``rtt_ms`` is measured with
+        ``time.perf_counter()`` around the existing request→response exchange.
+        This uses the same single WebSocket connection and request that was
+        already needed to query rooms, so it adds no server requests.
+        """
+        import asyncio
+        import json as _json
+        import websockets as _ws
+
+        async def _do_query():
+            async with _ws.connect(
+                url,
+                ping_interval=None,
+                open_timeout=5,
+                close_timeout=2,
+            ) as ws:
+                payload = _json.dumps({
+                    "type": "room_count_request",
+                    "client_ts": int(time.time() * 1000),
+                })
+                start = time.perf_counter()
+                await ws.send(payload)
+                raw = await asyncio.wait_for(ws.recv(), timeout=5)
+                rtt_ms = (time.perf_counter() - start) * 1000.0
+                return _json.loads(raw), rtt_ms
+
+        loop = asyncio.new_event_loop()
+        try:
+            asyncio.set_event_loop(loop)
+            return loop.run_until_complete(_do_query())
+        finally:
+            try:
+                loop.close()
+            finally:
+                asyncio.set_event_loop(None)
+
     def _measure_tcp_ping(self, srv: Dict) -> Optional[int]:
         """Measure ping via TCP connection time. Returns ms or None.
         
@@ -473,9 +524,11 @@ class ServersManager:
 
     def _query_single_server_rooms(self, srv: Dict) -> None:
         """Query room count from one online server via WebSocket.
-        
-        Does NOT overwrite ping_ms — the TCP connect time from
-        _measure_tcp_ping is the canonical ping value.
+
+        The real WebSocket request→response round trip replaces the TCP
+        connect estimate as ``ping_ms``: it reflects actual application-level
+        latency (Worker routing / TLS / Python server processing) and is
+        measured on the same request already used for ``room_count``.
         """
         url = srv.get("url", "")
         if not url:
@@ -484,43 +537,20 @@ class ServersManager:
             srv["ping_ms"] = -1
             return
         try:
-            import asyncio
-            import json as _json
-            import websockets as _ws
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-
-            async def _do_query():
-                try:
-                    async with _ws.connect(
-                        url,
-                        ping_interval=None,
-                        open_timeout=5,
-                        close_timeout=2,
-                    ) as ws:
-                        await ws.send(_json.dumps({"type": "room_count_request"}))
-                        raw = await asyncio.wait_for(ws.recv(), timeout=5)
-                        data = _json.loads(raw)
-                        if data.get("type") == "room_count_response":
-                            room_count = data.get("room_count")
-                            if room_count is None or room_count == "-":
-                                srv["status"] = "offline"
-                                srv["rooms"] = None
-                                srv["ping_ms"] = -1
-                            else:
-                                srv["rooms"] = room_count
-                                # ping_ms already set by _measure_tcp_ping — keep it
-                        else:
-                            srv["status"] = "offline"
-                            srv["rooms"] = None
-                            srv["ping_ms"] = -1
-                except Exception:
-                    srv["status"] = "offline"
-                    srv["rooms"] = None
-                    srv["ping_ms"] = -1
-
-            loop.run_until_complete(_do_query())
-            loop.close()
+            data, rtt_ms = self._room_count_query_once(url)
+            if data.get("type") != "room_count_response":
+                srv["status"] = "offline"
+                srv["rooms"] = None
+                srv["ping_ms"] = -1
+                return
+            room_count = data.get("room_count")
+            if room_count is None or room_count == "-":
+                srv["status"] = "offline"
+                srv["rooms"] = None
+                srv["ping_ms"] = -1
+                return
+            srv["rooms"] = room_count
+            srv["ping_ms"] = self._rtt_to_ping_ms(rtt_ms)
         except Exception:
             srv["status"] = "offline"
             srv["rooms"] = None
@@ -542,66 +572,32 @@ class ServersManager:
             if not url:
                 return
             try:
-                import asyncio
-                import json as _json
-                import websockets as _ws
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-
-                async def _do_query():
-                    try:
-                        start_time = time.time()
-                        async with _ws.connect(
-                            url,
-                            ping_interval=None,
-                            open_timeout=5,
-                            close_timeout=2,
-                        ) as ws:
-                            await ws.send(_json.dumps({"type": "room_count_request"}))
-                            raw = await asyncio.wait_for(ws.recv(), timeout=5)
-                            response_time = (time.time() - start_time) * 1000  # ms
-                            
-                            data = _json.loads(raw)
-                            if data.get("type") == "room_count_response":
-                                room_count = data.get("room_count")
-                                # Check if room count is "-" (None) or invalid
-                                if room_count is None or room_count == "-":
-                                    # Server returned "-" or None — mark as offline
-                                    srv["status"] = "offline"
-                                    srv["rooms"] = None
-                                    srv["ping_ms"] = -1
-                                    log.warning("Server %s returned invalid room count (%s) — marking as offline",
-                                               url, room_count)
-                                else:
-                                    srv["rooms"] = room_count
-                                    # Update ping based on response time (from WebSocket connection + request/response)
-                                    if "ping_ms" not in srv or srv["ping_ms"] < 0:
-                                        srv["ping_ms"] = int(response_time)
-                            else:
-                                # Unexpected response format
-                                srv["status"] = "offline"
-                                srv["rooms"] = None
-                                srv["ping_ms"] = -1
-                                log.warning("Server %s returned unexpected response format — marking as offline", url)
-                    except asyncio.TimeoutError:
-                        # Timeout — mark as offline
-                        srv["status"] = "offline"
-                        srv["rooms"] = None
-                        srv["ping_ms"] = -1
-                        log.warning("Server %s did not respond to room_count_request (timeout) — marking as offline", url)
-                    except Exception as e:
-                        srv["status"] = "offline"
-                        srv["rooms"] = None
-                        srv["ping_ms"] = -1
-                        log.warning("Server %s failed room_count query: %s — marking as offline", url, e)
-
-                loop.run_until_complete(_do_query())
-                loop.close()
+                data, rtt_ms = self._room_count_query_once(url)
+                if data.get("type") != "room_count_response":
+                    # Unexpected response format
+                    srv["status"] = "offline"
+                    srv["rooms"] = None
+                    srv["ping_ms"] = -1
+                    log.warning("Server %s returned unexpected response format — marking as offline", url)
+                    return
+                room_count = data.get("room_count")
+                if room_count is None or room_count == "-":
+                    # Server returned "-" or None — mark as offline
+                    srv["status"] = "offline"
+                    srv["rooms"] = None
+                    srv["ping_ms"] = -1
+                    log.warning("Server %s returned invalid room count (%s) — marking as offline",
+                               url, room_count)
+                    return
+                srv["rooms"] = room_count
+                # Real WebSocket request→response RTT is the canonical ping.
+                srv["ping_ms"] = self._rtt_to_ping_ms(rtt_ms)
             except Exception as e:
+                # Timeout or connection failure — mark as offline
                 srv["status"] = "offline"
                 srv["rooms"] = None
                 srv["ping_ms"] = -1
-                log.warning("Server %s room_count query error: %s — marking as offline", url, e)
+                log.warning("Server %s failed room_count query: %s — marking as offline", url, e)
 
         threads = []
         for srv in servers:

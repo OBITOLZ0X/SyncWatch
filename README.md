@@ -69,10 +69,11 @@ your own copy of this project):
 
 ## ✨ Features
 
-- **🎬 Perfect Sync** — Frame-accurate playback synchronization across all participants (host controls, guests follow)
+- **🎬 Perfect Sync** — Clock-synchronized Protocol v2 timeline with scheduled playback starts, drift correction, and authoritative host controls (legacy v1 servers automatically supported)
+- **⚡ Low-Latency & Quota-Friendly** — Clock samples and RTT piggyback on existing JOIN/heartbeat messages, client→server messages are batched into single frames, slow-client queues coalesce stale updates; no extra incoming requests added
 - **🔐 Encrypted Rooms** — Room tokens (`SW-...`) are AES-256-GCM encrypted; passwords never leave your device
-- **🌍 Self-Configured Server Discovery** — Fetches the server list from your own GitHub repo/branch/path with latency-based sorting & live room counts
-- **🎥 VLC & MPV** — Native OSD integration for both players (VLC Lua + MPV overlay)
+- **🌍 Self-Configured Server Discovery** — Fetches the server list from your own GitHub repo/branch/path with real WebSocket round-trip latency sorting & live room counts
+- **🎥 VLC & MPV** — Native OSD integration for both players (VLC Lua + MPV overlay) with non-blocking VLC I/O and event-driven MPV updates
 - **💬 Built-in Chat** — Real-time chat with mute, permissions, kick/host-transfer
 - **🎨 Modern UI** — Dark theme, responsive layout, animated spinners, GIF support
 - **🔒 Permissions** — Host can grant/revoke: chat, kick, make-ready, mute
@@ -161,10 +162,17 @@ Never commit tokens, Cloudflare account IDs, or personal endpoints.
 ```
 
 1. **Server** registers itself in the server list JSON on GitHub (encrypted)
-2. **Clients** fetch the official list by default (or your own configured repo), measure TCP latency, sort by proximity
+2. **Clients** fetch the official list by default (or your own configured repo) and measure real WebSocket request→response latency on the room-count exchange, then sort by result
 3. **Host** creates a room → gets an `SW-...` token to share
 4. **Guests** paste the token → auto-resolve server + room, join instantly
-5. **Playback** is synced via `STATE_UPDATE` messages (play/pause/seek)
+5. **Playback** is scheduled and timeline-synced via protocol v2 `STATE_UPDATE` / `SYNC` messages (clock offset + `server_ts` + `play_at` + `seq`), with soft rate correction and automatic fallback for legacy servers
+
+### Protocol v2 at a glance
+
+- **Zero extra requests:** clock timestamps (`client_ts` / `server_ts`) and RTT samples are piggybacked on existing JOIN, heartbeat and PONG messages.
+- **Batching:** clients merge events sent within ~15 ms into one frame; v2 servers merge bursts within ~20 ms and coalesce stale `sync`/`pong` messages. Legacy clients receive raw frames and all legacy message shapes as before.
+- **Scheduled playback:** on play/all-ready the server announces `play_at` with an adaptive lead so every client pre-seeks and unpauses at the same moment.
+- **Capability negotiation:** `welcome` and `room_count_response` include `proto: 2` and `caps`; clients only activate v2 features when the server advertises them, and otherwise use the original v1 path.
 
 ---
 

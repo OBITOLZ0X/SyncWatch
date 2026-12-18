@@ -169,8 +169,15 @@ class MPVController(QObject):
     _sig_enable_events = Signal()
     _sig_connect_ready = Signal()
     _sig_setup_done = Signal()          # emitted when observe_property setup finishes
+    _sig_position = Signal(float)       # time-pos changed (throttled ~12 Hz)
+    _sig_paused = Signal(bool)
+    _sig_duration = Signal(float)
+    _sig_filename = Signal(str)
+    _sig_rate = Signal(float)
+    _sig_init_file_done = Signal()
 
-    POLL_MS = 150
+    WATCHDOG_MS = 500
+    _PROP_EMIT_INTERVAL_S = 0.08
     _OSD_REFRESH_MS = 2000   # re-send persistent OSD every 2 s
 
     def __init__(self, mpv_path: Optional[str] = None, parent=None):
@@ -185,6 +192,8 @@ class MPVController(QObject):
         self._file_size = 0
         self._duration = 0.0
         self._position = 0.0
+        self._position_time = time.monotonic()
+        self._rate = 1.0
         self._paused = True
         self._connected = False
         self._suppress = False
@@ -215,11 +224,13 @@ class MPVController(QObject):
         self._req_id = 0
         self._req_lock = threading.Lock()
 
-        # Observed property values (updated by I/O thread, read by poll timer)
+        # Observed property values (updated by I/O thread, read by Qt thread)
         self._prop_position: float = 0.0
         self._prop_paused: bool = True
         self._prop_duration: float = 0.0
         self._prop_filename: str = ""
+        self._prop_rate: float = 1.0
+        self._last_pos_emit = 0.0
 
         # Persistent OSD (key → text dict, refreshed periodically)
         self._osd_persistent: dict = {}
@@ -229,14 +240,20 @@ class MPVController(QObject):
         self._osd_tick_timer.setInterval(500)
         self._osd_tick_timer.timeout.connect(self._osd_tick)
 
-        # Polling timer
+        # Process watchdog (all property updates arrive as Qt signals now)
         self._timer = QTimer(self)
-        self._timer.timeout.connect(self._poll)
+        self._timer.timeout.connect(self._check_process)
 
         # Wire cross-thread signals
         self._sig_enable_events.connect(self._deferred_enable_events)
         self._sig_connect_ready.connect(self._on_connect_ready)
         self._sig_setup_done.connect(self._on_setup_done)
+        self._sig_position.connect(self._on_prop_position)
+        self._sig_paused.connect(self._on_prop_paused)
+        self._sig_duration.connect(self._on_prop_duration)
+        self._sig_filename.connect(self._on_prop_filename)
+        self._sig_rate.connect(self._on_prop_rate)
+        self._sig_init_file_done.connect(self._on_init_file_done)
 
     # ── MPV Discovery ─────────────────────────────────────
 
@@ -380,6 +397,7 @@ class MPVController(QObject):
         self._send_from_thread(["observe_property", 2, "pause"])
         self._send_from_thread(["observe_property", 3, "duration"])
         self._send_from_thread(["observe_property", 4, "filename"])
+        self._send_from_thread(["observe_property", 5, "speed"])
 
         # Fetch duration if launched with a file
         if self._initial_file:
@@ -435,9 +453,13 @@ class MPVController(QObject):
     def _on_init_duration_cb(self, data):
         """Called from I/O thread when duration query returns."""
         if data is not None:
-            self._duration = float(data)
+            self._sig_duration.emit(float(data))
+        self._sig_init_file_done.emit()
+
+    def _on_init_file_done(self):
+        """Qt thread: initial duration query finished, resume state events."""
         self._suppress = False
-        self._last_emitted_pos = -999.0  # force emission on next poll so room sees file
+        self._last_emitted_pos = -999.0  # force emission on next event so room sees file
 
     # ── Queued commands from Qt thread ────────────────────
 
@@ -461,12 +483,25 @@ class MPVController(QObject):
             data = msg.get("data")
             if pid == 1 and data is not None:
                 self._prop_position = float(data)
+                now = time.monotonic()
+                if now - self._last_pos_emit >= self._PROP_EMIT_INTERVAL_S:
+                    self._last_pos_emit = now
+                    self._sig_position.emit(self._prop_position)
             elif pid == 2:
                 self._prop_paused = bool(data)
+                self._sig_paused.emit(self._prop_paused)
             elif pid == 3 and data is not None:
                 self._prop_duration = float(data)
-            elif pid == 4 and data:
-                self._prop_filename = str(data)
+                self._sig_duration.emit(self._prop_duration)
+            elif pid == 4:
+                self._prop_filename = str(data or "")
+                self._sig_filename.emit(self._prop_filename)
+            elif pid == 5 and data is not None:
+                try:
+                    self._prop_rate = float(data) or 1.0
+                except (TypeError, ValueError):
+                    self._prop_rate = 1.0
+                self._sig_rate.emit(self._prop_rate)
             return
 
         if event == "start-file":
@@ -491,7 +526,7 @@ class MPVController(QObject):
         """Called on Qt main thread after I/O thread finishes setup."""
         if self._initial_file is not None:
             self._initial_file = None  # already handled
-        self._timer.start(self.POLL_MS)
+        self._timer.start(self.WATCHDOG_MS)
         self.vlc_ready.emit()
 
     def close(self):
@@ -604,66 +639,97 @@ class MPVController(QObject):
             return None
         return None
 
-    # ── Periodic Status Polling ───────────────────────────
+    # ── Event-driven property handlers (Qt thread) ────────
 
-    def _poll(self):
-        # Check whether MPV is still alive
+    def _check_process(self):
         if self._process and self._process.poll() is not None:
             self._connected = False
             self._timer.stop()
             self.vlc_closed.emit()
+
+    def _on_prop_position(self, pos: float):
+        now = time.monotonic()
+        self._position = pos
+        self._position_time = now
+        if self._suppress:
             return
+        if (abs(pos - self._last_emitted_pos) >= 1.0 or
+                self._paused != self._last_emitted_paused):
+            self._last_emitted_pos = pos
+            self._last_emitted_paused = self._paused
+            self.state_changed.emit(self._paused, pos)
 
-        if not self._connected:
+    def _on_prop_paused(self, paused: bool):
+        now = time.monotonic()
+        # Re-anchor the extrapolation base before switching state.
+        self._position = self.position
+        self._position_time = now
+        self._paused = paused
+        if self._suppress:
             return
+        if paused != self._last_emitted_paused:
+            self._last_emitted_pos = self._position
+            self._last_emitted_paused = paused
+            self.state_changed.emit(paused, self._position)
 
-        # Sync our internal position with the latest from MPV
-        self._position = self._prop_position
-        self._paused = self._prop_paused
+    def _on_prop_duration(self, duration: float):
+        self._duration = duration
 
-        # ── File change detection ──
-        if self._prop_filename and self._prop_filename != self._file_name:
+    def _on_prop_filename(self, filename: str):
+        if filename and filename != self._file_name:
             old_name = self._file_name
-            self._file_name = self._prop_filename
-            log.info("MPV file changed: '%s' -> '%s'", old_name, self._file_name)
-            self.file_changed.emit(
-                self._file_name, self._file_size, self._duration,
-            )
-            # Reset emitted trackers on file change so new file state is reported
+            self._file_name = filename
+            log.info("MPV file changed: '%s' -> '%s'", old_name, filename)
+            self.file_changed.emit(filename, self._file_size, self._duration)
+            # Reset emitted trackers so the new file state is reported
             self._last_emitted_pos = -999.0
             self._last_emitted_paused = not self._paused
 
-        # ── Playback state ──
-        if not self._suppress:
-            pos = self._prop_position
-            paused = self._prop_paused
-            # Emit only when the real player state differs enough from
-            # what we last told the world about.
-            pos_changed = abs(pos - self._last_emitted_pos) >= 1.0
-            pause_changed = paused != self._last_emitted_paused
-            if pos_changed or pause_changed:
-                self._last_emitted_pos = pos
-                self._last_emitted_paused = paused
-                self.state_changed.emit(paused, pos)
+    def _on_prop_rate(self, rate: float):
+        if abs(rate - self._rate) < 0.0005:
+            return
+        now = time.monotonic()
+        self._position = self.position
+        self._position_time = now
+        self._rate = rate
 
     # ── Playback Controls ─────────────────────────────────
 
     def set_paused(self, paused: bool):
         """Set the pause state.  Also record the fact that *we* changed it
-        so the next poll doesn't re-emit the same state."""
+        so the next property event doesn't re-emit the same state."""
+        now = time.monotonic()
+        self._position = self.position
+        self._position_time = now
         self._send_mpv_cmd(["set_property", "pause", paused])
         self._paused = paused
         self._last_emitted_paused = paused
 
+    def set_rate(self, rate: float):
+        """Change playback speed without touching the pause state."""
+        try:
+            rate = max(0.25, min(4.0, float(rate)))
+        except (TypeError, ValueError):
+            return
+        if abs(rate - self._rate) < 0.005:
+            return
+        now = time.monotonic()
+        self._position = self.position
+        self._position_time = now
+        self._rate = rate
+        self._send_mpv_cmd(["set_property", "speed", rate])
+
     def set_position(self, seconds: float):
-        """Seek to absolute position in seconds."""
-        if abs(self._position - seconds) < 0.3:
+        """Seek to absolute position in seconds (exact)."""
+        seconds = float(seconds)
+        if abs(self.position - seconds) < 0.3:
             return
         self._suppress = True
-        self._send_mpv_cmd(["seek", seconds, "absolute"])
+        self._send_mpv_cmd(["seek", seconds, "absolute+exact"])
         self._position = seconds
+        self._position_time = time.monotonic()
         self._last_emitted_pos = seconds  # we initiated this seek
-        QTimer.singleShot(400, self._enable_events)
+        QTimer.singleShot(350, self._enable_events)
 
     # ── Queued Command System ─────────────────────────────
 
@@ -699,20 +765,21 @@ class MPVController(QObject):
             self._cmd_done()
 
     def _exec_seek_to(self, seconds: float, paused: bool):
-        """Execute seek+pause with verification."""
-        needs_seek = abs(self._position - seconds) > 0.5
+        """Execute seek+pause with verification (exact seek)."""
+        needs_seek = abs(self.position - seconds) > 0.5
         if needs_seek:
             self._suppress = True
-            self._send_mpv_cmd(["seek", seconds, "absolute"])
+            self._send_mpv_cmd(["seek", seconds, "absolute+exact"])
             self._position = seconds
+            self._position_time = time.monotonic()
             self._last_emitted_pos = seconds
             self._last_emitted_paused = paused
             self._seek_target = seconds
             self._seek_paused = paused
             self._seek_retries = 0
-            QTimer.singleShot(400, self._verify_seek)
+            QTimer.singleShot(300, self._verify_seek)
         else:
-            self._last_emitted_pos = self._position
+            self._last_emitted_pos = self.position
             self._last_emitted_paused = paused
             self.set_paused(paused)
             self._cmd_done()
@@ -724,8 +791,9 @@ class MPVController(QObject):
         pos = self._prop_position
         paused = getattr(self, '_seek_paused', True)
 
-        if abs(pos - target) < 3.0:
+        if abs(pos - target) < 2.0:
             self._position = pos
+            self._position_time = time.monotonic()
             self._last_emitted_pos = pos
             self._suppress = False
             self.set_paused(paused)
@@ -734,16 +802,17 @@ class MPVController(QObject):
         elif abs(pos - target) > 20.0 and self._seek_retries >= 2:
             log.info("Seek verify: user overrode seek (at %.1f, target %.1f)", pos, target)
             self._position = pos
+            self._position_time = time.monotonic()
             self._last_emitted_pos = pos
             self._suppress = False
             self.set_paused(paused)
             self._cmd_done()
             return
-        elif self._seek_retries < 8:
+        elif self._seek_retries < 6:
             log.info("Seek verify: at %.1f, target %.1f — retry %d",
                      pos, target, self._seek_retries)
-            self._send_mpv_cmd(["seek", target, "absolute"])
-            QTimer.singleShot(400, self._verify_seek)
+            self._send_mpv_cmd(["seek", target, "absolute+exact"])
+            QTimer.singleShot(300, self._verify_seek)
             return
 
         log.warning("Seek verify: giving up after %d retries", self._seek_retries)
@@ -880,7 +949,13 @@ class MPVController(QObject):
 
     @property
     def position(self) -> float:
-        return self._position
+        if self._paused or not self._connected:
+            return self._position
+        elapsed = max(0.0, time.monotonic() - self._position_time)
+        pos = self._position + elapsed * self._rate
+        if self._duration > 0:
+            pos = min(pos, self._duration)
+        return pos
 
     @property
     def paused(self) -> bool:

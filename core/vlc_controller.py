@@ -9,18 +9,20 @@ displayed inside VLC's video via the logo sub-filter, controlled
 through VLC's RC (telnet) interface.
 """
 import base64
+import http.client
 import json
 import logging
 import os
+import queue
 import random
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from typing import Optional
 from urllib.parse import quote
-from urllib.request import Request, urlopen
 
 from PySide6.QtCore import QObject, QTimer, Signal, Qt
 from PySide6.QtGui import QImage
@@ -32,6 +34,131 @@ log = logging.getLogger(__name__)
 _LOGO_MAX_DIM = 180      # max gif width/height for the logo overlay
 
 
+class _VLCIO(threading.Thread):
+    """Dedicated HTTP worker for VLC's status.json interface.
+
+    All blocking HTTP work (polling + control commands) happens here, never on
+    the Qt main thread.  A persistent ``HTTPConnection`` is reused whenever
+    VLC keeps the connection alive; results are delivered back through Qt
+    signals which are queued onto the main thread automatically.
+    """
+
+    def __init__(self, port: int, auth: str, on_status, on_response,
+                 poll_interval_s: float):
+        super().__init__(daemon=True, name="syncwatch-vlc-io")
+        self._port = port
+        self._auth = auth
+        self._on_status = on_status
+        self._on_response = on_response
+        self._poll_interval_s = poll_interval_s
+        self._cond = threading.Condition()
+        self._commands = queue.Queue()
+        self._stop = False
+        self._polling = False
+        self._conn: Optional[http.client.HTTPConnection] = None
+        self._last_poll = 0.0
+
+    # -- called from the Qt thread -------------------------------------------
+    def submit(self, request_id: int, params: str):
+        self._commands.put((request_id, params))
+        with self._cond:
+            self._cond.notify_all()
+
+    def start_polling(self):
+        with self._cond:
+            self._polling = True
+            self._last_poll = 0.0
+            self._cond.notify_all()
+
+    def stop_polling(self):
+        with self._cond:
+            self._polling = False
+            self._cond.notify_all()
+
+    def stop(self):
+        with self._cond:
+            self._stop = True
+            self._cond.notify_all()
+        self._commands.put(None)
+
+    # -- worker thread -------------------------------------------------------
+    def _close_conn(self):
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+            self._conn = None
+
+    def _fetch(self, params: str = ""):
+        """Blocking GET on this worker thread only. Returns dict or None."""
+        path = "/requests/status.json"
+        if params:
+            path += "?" + params
+        headers = {"Authorization": self._auth, "Connection": "keep-alive"}
+        for attempt in range(2):
+            try:
+                if self._conn is None:
+                    self._conn = http.client.HTTPConnection(
+                        "127.0.0.1", self._port, timeout=1.2
+                    )
+                self._conn.request("GET", path, headers=headers)
+                resp = self._conn.getresponse()
+                body = resp.read()
+                if resp.will_close or (resp.getheader("Connection") or "").lower() == "close":
+                    self._close_conn()
+                if resp.status != 200:
+                    return None
+                return json.loads(body.decode("utf-8", errors="replace"))
+            except Exception as exc:
+                self._close_conn()
+                if attempt == 1:
+                    log.debug("VLC HTTP request failed: %s", exc)
+                    return None
+        return None
+
+    def run(self):
+        while True:
+            with self._cond:
+                while (not self._stop and self._commands.empty() and
+                       (not self._polling or
+                        (time.monotonic() - self._last_poll) < self._poll_interval_s)):
+                    if not self._polling:
+                        self._cond.wait(0.5)
+                    else:
+                        wait = self._poll_interval_s - (time.monotonic() - self._last_poll)
+                        self._cond.wait(max(0.005, wait))
+                if self._stop:
+                    break
+                poll_due = (
+                    self._polling and self._commands.empty() and
+                    (time.monotonic() - self._last_poll) >= self._poll_interval_s
+                )
+                if poll_due:
+                    self._last_poll = time.monotonic()
+
+            # Commands take priority so user actions are never stuck behind polls.
+            try:
+                item = self._commands.get_nowait()
+            except queue.Empty:
+                item = None
+
+            if item is None:
+                if poll_due:
+                    status = self._fetch("")
+                    if not self._stop:
+                        self._on_status.emit(status)
+                continue
+
+            if item[0] is None:  # stop sentinel
+                break
+            req_id, params = item
+            status = self._fetch(params)
+            if not self._stop:
+                self._on_response.emit(req_id, status)
+        self._close_conn()
+
+
 class VLCController(QObject):
     """Controls VLC media player through its built-in HTTP/JSON API."""
 
@@ -41,7 +168,11 @@ class VLCController(QObject):
     vlc_closed = Signal()
     vlc_ready = Signal()
 
-    POLL_MS = 150
+    # Internal: queued from the VLC HTTP worker thread onto the Qt thread
+    _io_status = Signal(object)
+    _io_response = Signal(int, object)
+
+    POLL_MS = 100
 
     def __init__(self, vlc_path: Optional[str] = None, parent=None):
         super().__init__(parent)
@@ -60,11 +191,17 @@ class VLCController(QObject):
         self._file_size = 0
         self._duration = 0.0
         self._position = 0.0
+        self._position_time = time.monotonic()
+        self._rate = 1.0
         self._paused = True
         self._connected = False
         self._suppress = False
         self._initial_file: Optional[str] = None   # file passed on launch
         self._connect_attempts = 0
+        self._io: Optional[_VLCIO] = None
+        self._req_seq = 0
+        self._pending_callbacks: dict = {}
+        self._seek_gen = 0
 
         # Command queue: prevents overlapping VLC commands
         self._cmd_queue: list = []    # [(command_type, args), ...]
@@ -89,9 +226,11 @@ class VLCController(QObject):
         self._logo_clear_timer.setSingleShot(True)
         self._logo_clear_timer.timeout.connect(self._clear_logo)
 
-        # Polling timer
+        # Process watchdog + cross-thread I/O signals
         self._timer = QTimer(self)
-        self._timer.timeout.connect(self._poll)
+        self._timer.timeout.connect(self._check_process)
+        self._io_status.connect(self._on_poll_status)
+        self._io_response.connect(self._on_io_response)
 
     # ── VLC Discovery ─────────────────────────────────────
 
@@ -222,48 +361,71 @@ class VLCController(QObject):
                 "VLC started (pid=%d, http=%d, rc=%d, logo=%s)",
                 self._process.pid, self._port, self._rc_port, blank_logo,
             )
-            # Give VLC time to initialise, then start trying to connect
+            # Start the off-thread HTTP worker, then probe VLC asynchronously.
+            if self._io is not None:
+                try:
+                    self._io.stop()
+                    self._io.join(timeout=1.0)
+                except Exception:
+                    pass
+            self._pending_callbacks.clear()
             self._connect_attempts = 0
             self._osd_persistent.clear()
             self._osd_temp.clear()
+            self._io = _VLCIO(
+                self._port, self._auth,
+                on_status=self._io_status,
+                on_response=self._io_response,
+                poll_interval_s=self.POLL_MS / 1000.0,
+            )
+            self._io.start()
             QTimer.singleShot(2000, self._try_connect)
             return True
         except Exception as exc:
             log.error("Failed to start VLC: %s", exc)
             return False
 
-    # ── Connection Handshake ──────────────────────────────
+    # ── Connection Handshake (async, via the HTTP worker) ──
 
     def _try_connect(self):
         self._connect_attempts += 1
         log.info("VLC connection attempt %d ...", self._connect_attempts)
-        status = self._http()
+        if not self._io:
+            return
+        self._request_async("", self._on_connect_probe)
+
+    def _on_connect_probe(self, status):
+        if self._connected or not self._io:
+            return
         if status:
             self._connected = True
             self._osd_tick_timer.start()
-            # Connect to VLC's RC interface for logo control
             QTimer.singleShot(1000, self._rc_connect)
             log.info("VLC HTTP connected on attempt %d", self._connect_attempts)
-            # If launched with a file, force pause and record duration
             if self._initial_file:
-                self._duration = float(status.get("length", 0))
                 self._suppress = True
+                self._duration = float(status.get("length", 0))
                 QTimer.singleShot(500, self._force_pause_initial)
                 QTimer.singleShot(2500, self._enable_events)
                 self._initial_file = None
-            self._timer.start(self.POLL_MS)
+            self._apply_status(status, force=True)
+            self._io.start_polling()
+            self._timer.start(500)  # process watchdog only; polling is off-thread
             self.vlc_ready.emit()
         elif self._connect_attempts < 15:
             QTimer.singleShot(2000, self._try_connect)
         else:
-            log.error("VLC HTTP interface did not respond after %d attempts", self._connect_attempts)
+            log.error("VLC HTTP interface did not respond after %d attempts",
+                      self._connect_attempts)
 
     def _force_pause_initial(self):
         """Force VLC to pause right after connecting (initial file load)."""
-        s = self._http()
-        if s and s.get("state") == "playing":
-            self._http(params="command=pl_pause")
-        self._paused = True
+        def _cb(s):
+            if s and s.get("state") == "playing":
+                self._request_async("command=pl_pause")
+            self._paused = True
+            self._position_time = time.monotonic()
+        self._request_async("", _cb)
 
     def close(self):
         """Terminate VLC and clean up resources."""
@@ -271,6 +433,17 @@ class VLCController(QObject):
         self._osd_tick_timer.stop()
         self._logo_clear_timer.stop()
         self._connected = False
+        self._pending_callbacks.clear()
+        self._cmd_queue.clear()
+        self._cmd_busy = False
+        io = self._io
+        self._io = None
+        if io is not None:
+            io.stop()
+            try:
+                io.join(timeout=1.5)
+            except Exception:
+                pass
         self._rc_disconnect()
         if self._process:
             try:
@@ -291,40 +464,58 @@ class VLCController(QObject):
         except Exception:
             pass
 
-    # ── HTTP/JSON API ─────────────────────────────────────
+    # ── Async HTTP helper (worker thread round-trip) ──────
 
-    def _http(self, params: str = ""):
-        """Execute an authenticated request against VLC's status.json endpoint."""
-        url = f"http://127.0.0.1:{self._port}/requests/status.json"
-        if params:
-            url += f"?{params}"
-        req = Request(url)
-        req.add_header("Authorization", self._auth)
-        try:
-            with urlopen(req, timeout=1.5) as resp:
-                return json.loads(resp.read().decode())
-        except Exception as exc:
-            log.debug("VLC HTTP request failed: %s", exc)
-            return None
+    def _request_async(self, params: str = "", callback=None) -> int:
+        """Submit an HTTP request to the VLC worker; *callback(status)* runs
+        on the Qt thread when the response arrives."""
+        io = self._io
+        if io is None:
+            return 0
+        self._req_seq += 1
+        req_id = self._req_seq
+        if callback is not None:
+            self._pending_callbacks[req_id] = callback
+        io.submit(req_id, params)
+        return req_id
 
-    # ── Periodic Status Polling ───────────────────────────
+    def _on_io_response(self, req_id: int, status):
+        cb = self._pending_callbacks.pop(req_id, None)
+        if cb is not None:
+            try:
+                cb(status)
+            except Exception as exc:
+                log.debug("VLC response callback failed: %s", exc)
 
-    def _poll(self):
-        # Check whether VLC is still alive
+    # ── Process watchdog + status handling ────────────────
+
+    def _check_process(self):
         if self._process and self._process.poll() is not None:
             self._connected = False
             self._timer.stop()
+            if self._io:
+                self._io.stop_polling()
             self.vlc_closed.emit()
-            return
 
-        status = self._http()
-        if not status:
-            return
+    def _on_poll_status(self, status):
+        if self._connected and status:
+            self._apply_status(status)
 
+    def _apply_status(self, status: dict, force: bool = False):
         state = status.get("state", "stopped")
         paused = state != "playing"
-        position = float(status.get("time", 0))
-        duration = float(status.get("length", 0))
+        position = float(status.get("time", 0) or 0)
+        duration = float(status.get("length", 0) or 0)
+        try:
+            rate = float(status.get("rate", 1.0) or 1.0)
+        except (TypeError, ValueError):
+            rate = 1.0
+        if rate <= 0:
+            rate = 1.0
+
+        # Expected position at this moment, extrapolated from the previous
+        # anchor, to distinguish normal progress from a manual seek.
+        old_expected = self.position
 
         # Extract filename from VLC metadata
         meta = (
@@ -334,7 +525,6 @@ class VLCController(QObject):
         )
         filename = meta.get("filename", "")
 
-        # ── File change detection ──
         if filename and filename != self._file_name:
             old_name = self._file_name
             self._file_name = filename
@@ -343,39 +533,63 @@ class VLCController(QObject):
             self.file_changed.emit(filename, self._file_size, duration)
 
         self._duration = duration
+        self._rate = rate
+        self._position = position
+        self._position_time = time.monotonic()
 
-        # ── Playback state ──
         if not self._suppress:
             old_paused = self._paused
-            old_pos = self._position
             self._paused = paused
-            self._position = position
-            if paused != old_paused or abs(position - old_pos) > 5.0:
+            if force or paused != old_paused or abs(position - old_expected) > 5.0:
                 self.state_changed.emit(paused, position)
         else:
             self._paused = paused
-            self._position = position
 
     # ── Playback Controls ─────────────────────────────────
 
+    def _apply_pause_from_status(self, paused: bool, s):
+        """Update local pause state (and toggle VLC only if needed) using an
+        already-fetched status dict so no extra round-trip is required."""
+        now = time.monotonic()
+        if s is not None:
+            pos = float(s.get("time", self._position) or 0)
+            self._position = pos
+            self._position_time = now
+            self._paused = s.get("state", "") != "playing"
+        if paused != self._paused:
+            self._request_async("command=pl_pause")
+        self._paused = paused
+        self._position_time = now
+
     def set_paused(self, paused: bool):
         """Set the pause state in VLC, toggling only if needed."""
-        s = self._http()
-        if not s:
-            return
-        currently_paused = s.get("state", "") != "playing"
-        if paused != currently_paused:
-            self._http(params="command=pl_pause")
         self._paused = paused
+        self._position_time = time.monotonic()
+        self._request_async("", lambda s: self._apply_pause_from_status(paused, s))
 
     def set_position(self, seconds: float):
         """Seek VLC to *seconds*. Skips if already close enough."""
-        if abs(self._position - seconds) < 0.3:
+        if abs(self.position - seconds) < 0.3:
             return
         self._suppress = True
-        self._http(params=f"command=seek&val={int(seconds)}")
-        self._position = seconds
-        QTimer.singleShot(400, self._enable_events)
+        self._request_async(f"command=seek&val={float(seconds):.3f}")
+        self._position = float(seconds)
+        self._position_time = time.monotonic()
+        QTimer.singleShot(350, self._enable_events)
+
+    def set_rate(self, rate: float):
+        """Change playback rate without touching the pause state."""
+        try:
+            rate = max(0.25, min(4.0, float(rate)))
+        except (TypeError, ValueError):
+            return
+        if abs(rate - self._rate) < 0.005:
+            return
+        # Re-anchor local timeline before changing speed.
+        self._position = self.position
+        self._position_time = time.monotonic()
+        self._rate = rate
+        self._request_async(f"command=rate&val={rate:.3f}")
 
     # ── Queued Command System ─────────────────────────────
 
@@ -385,7 +599,7 @@ class VLCController(QObject):
         self._cmd_queue = [
             cmd for cmd in self._cmd_queue if cmd[0] != "seek_to"
         ]
-        self._cmd_queue.append(("seek_to", seconds, paused))
+        self._cmd_queue.append(("seek_to", float(seconds), paused))
         self._process_queue()
 
     def queue_pause(self, paused: bool):
@@ -415,55 +629,63 @@ class VLCController(QObject):
 
     def _exec_seek_to(self, seconds: float, paused: bool):
         """Execute a seek+pause with verification. Retries until VLC confirms position."""
-        needs_seek = abs(self._position - seconds) > 0.5
+        needs_seek = abs(self.position - seconds) > 0.5
         if needs_seek:
             self._suppress = True
-            self._http(params=f"command=seek&val={int(seconds)}")
+            self._request_async(f"command=seek&val={float(seconds):.3f}")
             self._position = seconds
+            self._position_time = time.monotonic()
+            self._seek_gen = getattr(self, "_seek_gen", 0) + 1
+            gen = self._seek_gen
             self._seek_target = seconds
             self._seek_paused = paused
             self._seek_retries = 0
-            QTimer.singleShot(400, self._verify_seek)
+            QTimer.singleShot(300, lambda: self._verify_seek(gen))
         else:
             self.set_paused(paused)
             self._cmd_done()
 
-    def _verify_seek(self):
-        """Check if VLC reached the seek target. Retry if not."""
+    def _verify_seek(self, gen: int):
+        """Ask VLC for its current position and verify the seek target."""
+        if gen != getattr(self, "_seek_gen", 0):
+            return
+        target = getattr(self, "_seek_target", 0.0)
+        self._request_async(
+            "", lambda s: self._on_verify_seek(gen, s, target)
+        )
+
+    def _on_verify_seek(self, gen: int, s, target: float):
+        if gen != getattr(self, "_seek_gen", 0):
+            return
         self._seek_retries += 1
-        s = self._http()
+        paused = getattr(self, "_seek_paused", True)
         if s:
-            pos = float(s.get("time", 0))
-            target = getattr(self, '_seek_target', 0)
+            pos = float(s.get("time", 0) or 0)
             if abs(pos - target) < 3.0:
-                # Seek confirmed — apply pause state
                 self._position = pos
+                self._position_time = time.monotonic()
                 self._suppress = False
-                paused = getattr(self, '_seek_paused', True)
-                self.set_paused(paused)
+                self._apply_pause_from_status(paused, s)
                 self._cmd_done()
                 return
-            elif abs(pos - target) > 20.0 and self._seek_retries >= 2:
-                # User likely seeked elsewhere manually — accept their position
+            if abs(pos - target) > 20.0 and self._seek_retries >= 2:
                 log.info("Seek verify: user overrode seek (at %.1f, target %.1f) — accepting", pos, target)
                 self._position = pos
+                self._position_time = time.monotonic()
                 self._suppress = False
-                paused = getattr(self, '_seek_paused', True)
-                self.set_paused(paused)
+                self._apply_pause_from_status(paused, s)
                 self._cmd_done()
                 return
-            elif self._seek_retries < 8:
-                # VLC not at target yet — retry the seek command
+            if self._seek_retries < 6:
                 log.info("Seek verify: at %.1f, target %.1f — retry %d",
                          pos, target, self._seek_retries)
-                self._http(params=f"command=seek&val={int(target)}")
-                QTimer.singleShot(400, self._verify_seek)
+                self._request_async(f"command=seek&val={float(target):.3f}")
+                QTimer.singleShot(300, lambda: self._verify_seek(gen))
                 return
 
         # Fallback: max retries reached or HTTP failed
         log.warning("Seek verify: giving up after %d retries", self._seek_retries)
         self._suppress = False
-        paused = getattr(self, '_seek_paused', True)
         self.set_paused(paused)
         self._cmd_done()
 
@@ -496,7 +718,7 @@ class VLCController(QObject):
         encoded = quote(uri, safe=":/%")
         log.info("load_file: sending in_play input=%s", encoded)
         self._suppress = True
-        self._http(params=f"command=in_play&input={encoded}")
+        self._request_async(f"command=in_play&input={encoded}")
 
         # Pause after VLC has had time to open the file
         QTimer.singleShot(1000, self._pause_after_load)
@@ -583,7 +805,13 @@ class VLCController(QObject):
 
     @property
     def position(self) -> float:
-        return self._position
+        if self._paused or not self._connected:
+            return self._position
+        elapsed = max(0.0, time.monotonic() - self._position_time)
+        pos = self._position + elapsed * self._rate
+        if self._duration > 0:
+            pos = min(pos, self._duration)
+        return pos
 
     @property
     def paused(self) -> bool:

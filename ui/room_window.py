@@ -169,11 +169,39 @@ class RoomWindow(QWidget):
         self._host_file_name = ""
         self._host_file_size = 0
         self._syncing = False
+        self._sync_gen = 0
         self._file_loaded = False
         self._all_ready = False
 
         self._last_sync_paused: bool = True
         self._last_sync_position: float = 0.0
+
+        # ── Protocol v2 timeline / scheduling / telemetry state ──
+        self._timeline_position = 0.0
+        self._timeline_server_ts_ms = 0
+        self._timeline_paused = True
+        self._timeline_seq = 0
+        self._timeline_play_at_ms = 0
+        self._timeline_set_by = ""
+        self._server_playing = False
+        self._pending_sync = None
+        self._sync_apply_scheduled = False
+        self._scheduled_play_active = False
+        self._play_generation = 0
+        self._rate_applied = 1.0
+        self._telemetry_enabled = os.environ.get("SYNCWATCH_TELEMETRY", "").strip() == "1"
+        self._last_telemetry_log = 0.0
+        self._last_drift_seek = 0.0
+
+        # Delayed start timer for scheduled playback (play_at)
+        self._play_timer = QTimer(self)
+        self._play_timer.setSingleShot(True)
+        self._play_timer.timeout.connect(self._on_play_timer)
+
+        # Local soft drift correction timer
+        self._drift_timer = QTimer(self)
+        self._drift_timer.setInterval(1000)
+        self._drift_timer.timeout.connect(self._soft_drift_check)
 
         # Chat mute state
         self._chat_muted: bool = False
@@ -402,6 +430,8 @@ class RoomWindow(QWidget):
         c.chat_muted_changed.connect(self._on_chat_muted_changed)
         c.all_ready.connect(self._on_all_ready)
         c.host_transferred.connect(self._on_host_transferred)
+        if hasattr(c, "latency_updated"):
+            c.latency_updated.connect(self._on_latency_updated)
 
         v = self._vlc
         v.state_changed.connect(self._on_vlc_state)
@@ -428,6 +458,8 @@ class RoomWindow(QWidget):
             self._file_loaded = True
             self._is_ready = False
             self._all_ready = False
+            self._reset_player_rate()
+            self._cancel_scheduled_play()
             self._refresh_ready_btn()
 
             name = os.path.basename(pending)
@@ -442,29 +474,106 @@ class RoomWindow(QWidget):
         self._sys_msg(f"{self._player_name} was closed.", styles.RED)
         self._file_loaded = False
         self._is_ready = False
+        self._all_ready = False
+        self._server_playing = False
+        self._cancel_scheduled_play()
+        self._reset_player_rate()
         self._refresh_ready_btn()
         self._client.send_file_info("", 0, 0.0)
         self._client.send_ready(False)
         self._refresh_file_label()
 
+    # ── Protocol / timeline helpers ───────────────────────
+
+    def _supports(self, capability: str) -> bool:
+        fn = getattr(self._client, "supports", None)
+        try:
+            return bool(fn(capability)) if callable(fn) else False
+        except Exception:
+            return False
+
+    def _is_v2_timeline(self) -> bool:
+        return self._supports("sched")
+
+    def _now_server_ms(self) -> float:
+        fn = getattr(self._client, "server_now_ms", None)
+        try:
+            if callable(fn):
+                return float(fn())
+        except Exception:
+            pass
+        return time.time() * 1000.0
+
+    def _timeline_target_ms(self, now_ms: float = None) -> float:
+        """Expected authoritative playback position (seconds) at *now_ms*."""
+        if now_ms is None:
+            now_ms = self._now_server_ms()
+        if self._timeline_paused:
+            return max(0.0, self._timeline_position)
+        elapsed = max(0.0, (now_ms - self._timeline_server_ts_ms) / 1000.0)
+        return max(0.0, self._timeline_position + elapsed)
+
+    def _hold_syncing(self, ms: int):
+        self._sync_gen = getattr(self, "_sync_gen", 0) + 1
+        gen = self._sync_gen
+        self._syncing = True
+        QTimer.singleShot(max(0, int(ms)), lambda: self._clear_syncing_gen(gen))
+
+    def _clear_syncing_gen(self, gen: int):
+        if gen == self._sync_gen:
+            self._syncing = False
+
+    def _reset_player_rate(self):
+        if abs(getattr(self, "_rate_applied", 1.0) - 1.0) > 0.001:
+            setter = getattr(self._vlc, "set_rate", None)
+            if callable(setter):
+                try:
+                    setter(1.0)
+                except Exception:
+                    pass
+        self._rate_applied = 1.0
+
+    def _cancel_scheduled_play(self):
+        self._play_generation = getattr(self, "_play_generation", 0) + 1
+        try:
+            self._play_timer.stop()
+        except Exception:
+            pass
+        self._scheduled_play_active = False
+
     def _on_vlc_state(self, paused: bool, position: float):
         if self._file_loaded:
             self._refresh_file_label()
         # SAFETY: Always enforce pause when not all ready, regardless of syncing
-        if not paused and not self._all_ready:
+        if (not paused and not self._all_ready and
+                not (self._is_v2_timeline() and self._server_playing)):
             self._vlc.set_paused(True)
-            self._syncing = True
-            QTimer.singleShot(1500, self._clear_syncing)
+            self._hold_syncing(1500)
             self._client.send_state(position, False)
             self._refresh_osd_state()
             return
         if self._syncing:
-            # If position differs significantly from the last sync,
-            # the user manually seeked — clear syncing and propagate
+            # If position differs significantly from the last sync while
+            # syncing, assume a manual seek — clear syncing and propagate.
             if abs(position - self._last_sync_position) > 5.0:
                 self._syncing = False
             else:
                 return
+        if self._is_v2_timeline():
+            now_ms = self._now_server_ms()
+            if not self._timeline_paused:
+                # Scheduled lead: player is intentionally paused while the
+                # timeline is already "playing".
+                if paused and self._timeline_play_at_ms and now_ms < self._timeline_play_at_ms + 300:
+                    return
+                if not paused:
+                    expected = self._timeline_target_ms(now_ms)
+                    if abs(position - expected) <= 2.0:
+                        # Normal progress — no extra non-heartbeat state needed.
+                        return
+            else:
+                if paused and abs(position - self._timeline_position) <= 2.0:
+                    return  # echo of a server-directed pause/seek
         self._client.send_state(position, paused)
 
     def _on_vlc_file_changed(self, name: str, size: int, duration: float):
@@ -473,6 +582,9 @@ class RoomWindow(QWidget):
         self._file_loaded = True
         self._is_ready = False
         self._all_ready = False
+        self._server_playing = False
+        self._cancel_scheduled_play()
+        self._reset_player_rate()
         self._refresh_ready_btn()
         self._client.send_ready(False)
         self._client.send_file_info(name, size, duration)
@@ -489,14 +601,58 @@ class RoomWindow(QWidget):
         self._sys_msg("Connected to server.", styles.GREEN)
         self._sync_timer.start()
         self._file_label_timer.start()
+        self._drift_timer.start()
+        self._update_telemetry_tooltip()
 
     def _on_disconnected(self):
         self._sys_msg("Disconnected from server.", styles.RED)
         self._sync_timer.stop()
         self._file_label_timer.stop()
+        self._drift_timer.stop()
+        self._server_playing = False
+        self._cancel_scheduled_play()
+        self._reset_player_rate()
         if self._vlc.connected:
             self._vlc.set_paused(True)
             self._vlc.show_osd("Disconnected from server", 7.0)
+
+    def _on_latency_updated(self, rtt_ms: int, offset_ms: float):
+        self._update_telemetry_tooltip()
+        if self._telemetry_enabled:
+            log.debug("SYNCWATCH_TELEMETRY clock rtt=%sms offset=%.1fms", rtt_ms, offset_ms)
+
+    def _update_telemetry_tooltip(self):
+        """Refresh local-only diagnostics tooltip (never sent to the server)."""
+        snap_fn = getattr(self._client, "telemetry_snapshot", None)
+        try:
+            snap = snap_fn() if callable(snap_fn) else {}
+        except Exception:
+            snap = {}
+        if not isinstance(snap, dict):
+            snap = {}
+        drift = 0.0
+        if self._vlc.connected and self._file_loaded and self._is_v2_timeline():
+            try:
+                drift = self._vlc.position - self._timeline_target_ms()
+            except Exception:
+                drift = 0.0
+        lines = [
+            "SyncWatch diagnostics (local only)",
+            f"Protocol: v{snap.get('proto', 1)}  caps: {','.join(snap.get('caps', [])) or '-'}",
+            f"Clock RTT: {snap.get('rtt_ms', 0)} ms  offset: {snap.get('clock_offset_ms', 0)} ms",
+            f"Sync seq: {self._timeline_seq}  state: {'paused' if self._timeline_paused else 'playing'}",
+            f"Drift: {drift:+.2f} s  rate: {self._rate_applied:.3f}",
+            f"Messages in/out: {snap.get('messages_in', 0)}/{snap.get('messages_out', 0)}  "
+            f"batches: {snap.get('batches_in', 0)}/{snap.get('batches_out', 0)}",
+        ]
+        tip = "\n".join(lines)
+        for widget_name in ("status_label", "file_label"):
+            widget = getattr(self, widget_name, None)
+            if widget is not None:
+                try:
+                    widget.setToolTip(tip)
+                except Exception:
+                    pass
 
     def _on_error(self, msg: str):
         self._sys_msg(f"Error: {msg}", styles.RED)
@@ -536,16 +692,37 @@ class RoomWindow(QWidget):
 
         pos = data.get("position", 0)
         paused = data.get("paused", True)
-        if self._vlc.connected:
-            self._syncing = True
-            self._vlc.seek_to(pos, paused)
-            QTimer.singleShot(1500, self._clear_syncing)
+        if self._is_v2_timeline():
+            self._timeline_seq = 0
+            self._timeline_server_ts_ms = 0
+            self._apply_sync_v2({
+                "position": pos,
+                "paused": paused,
+                "server_ts": data.get("server_ts", 0),
+                "seq": data.get("seq", 0),
+                "play_at": data.get("play_at", 0),
+                "set_by": data.get("set_by", host_from_welcome or "System"),
+            })
+        else:
+            self._last_sync_paused = paused
+            self._last_sync_position = pos
+            if self._vlc.connected:
+                self._syncing = True
+                self._vlc.seek_to(pos, paused)
+                QTimer.singleShot(1500, self._clear_syncing)
+        self._update_ready_all_btn()
+        self._update_telemetry_tooltip()
 
     def _on_user_joined(self, data: dict):
         uname = data.get("username", "")
         self._users[uname] = data.get("user", {})
         # Recalculate all_ready — only false if someone isn't ready
         self._all_ready = all(u.get("is_ready") for u in self._users.values())
+        if not self._all_ready:
+            # A new user joined → the server pauses the room.
+            self._server_playing = False
+            self._cancel_scheduled_play()
+            self._reset_player_rate()
         self._refresh_user_list()
         self._sys_msg(f"{uname} joined the room.")
         log.info("USER_JOINED: %s, total users: %s", uname, list(self._users.keys()))
@@ -559,6 +736,9 @@ class RoomWindow(QWidget):
         self._all_ready = bool(self._users) and all(
             u.get("is_ready") for u in self._users.values()
         )
+        self._server_playing = False
+        self._cancel_scheduled_play()
+        self._reset_player_rate()
         self._refresh_user_list()
         if self._vlc.connected:
             self._vlc.set_paused(True)
@@ -566,11 +746,43 @@ class RoomWindow(QWidget):
             self._refresh_osd_state()
 
     def _on_sync(self, data: dict):
+        """Coalesce bursty SYNC messages: only the newest one is applied."""
+        seq = int(data.get("seq") or 0)
+        ts = int(data.get("server_ts") or 0)
+        pending = self._pending_sync
+        if pending is not None:
+            p_seq = int(pending.get("seq") or 0)
+            p_ts = int(pending.get("server_ts") or 0)
+            if seq and p_seq:
+                if seq < p_seq:
+                    return
+                if seq == p_seq and ts and p_ts and ts < p_ts:
+                    return
+        self._pending_sync = data
+        if not self._sync_apply_scheduled:
+            self._sync_apply_scheduled = True
+            QTimer.singleShot(0, self._process_pending_sync)
+
+    def _process_pending_sync(self):
+        self._sync_apply_scheduled = False
+        data = self._pending_sync
+        self._pending_sync = None
+        if data is not None:
+            self._apply_sync(data)
+
+    def _apply_sync(self, data: dict):
+        if self._is_v2_timeline():
+            self._apply_sync_v2(data)
+        else:
+            self._apply_sync_legacy(data)
+
+    def _apply_sync_legacy(self, data: dict):
+        """Original protocol v1 behaviour (for legacy servers)."""
         pos = data.get("position", 0)
         paused = data.get("paused", True)
-
         self._last_sync_paused = paused
         self._last_sync_position = pos
+        self._server_playing = not paused
 
         if self._vlc.connected and self._file_loaded:
             pos_diff = abs(self._vlc.position - pos)
@@ -592,6 +804,168 @@ class RoomWindow(QWidget):
                 self._syncing = True
                 self._vlc.seek_to(pos, paused)
                 QTimer.singleShot(1500, self._clear_syncing)
+
+    def _apply_sync_v2(self, data: dict):
+        """Clock-synced timeline + scheduled playback (protocol v2)."""
+        seq = int(data.get("seq") or 0)
+        server_ts = int(data.get("server_ts") or 0) or int(self._now_server_ms())
+        pos = float(data.get("position", 0) or 0)
+        paused = bool(data.get("paused", True))
+        play_at = 0 if paused else int(data.get("play_at") or 0)
+        set_by = str(data.get("set_by") or "")
+
+        # Ignore stale / out-of-order timeline updates.  Equal seq is allowed
+        # when it carries a newer server_ts (server drift correction).
+        if seq and self._timeline_seq:
+            if seq < self._timeline_seq:
+                return
+            if seq == self._timeline_seq and server_ts < self._timeline_server_ts_ms:
+                return
+
+        self._timeline_position = pos
+        self._timeline_server_ts_ms = server_ts
+        self._timeline_paused = paused
+        if seq:
+            self._timeline_seq = max(seq, self._timeline_seq)
+        self._timeline_play_at_ms = play_at
+        self._timeline_set_by = set_by
+        self._server_playing = not paused
+        self._last_sync_position = pos
+        self._last_sync_paused = paused
+        self._update_telemetry_tooltip()
+
+        if not (self._vlc.connected and self._file_loaded):
+            if paused:
+                self._cancel_scheduled_play()
+                self._reset_player_rate()
+            return
+
+        now_ms = self._now_server_ms()
+        if paused:
+            self._cancel_scheduled_play()
+            self._reset_player_rate()
+            diff = self._vlc.position - pos
+            if abs(diff) >= 0.75:
+                self._hold_syncing(1500)
+                self._vlc.seek_to(pos, True)
+            elif not self._vlc.paused:
+                self._hold_syncing(800)
+                self._vlc.set_paused(True)
+            return
+
+        # Playing: scheduled start (play_at in the future) → pre-seek paused,
+        # then unpause exactly at play_at.
+        if play_at and play_at > now_ms + 20:
+            self._cancel_scheduled_play()
+            target_at_play = max(0.0, pos + (play_at - server_ts) / 1000.0)
+            self._hold_syncing(int(max(0, play_at - now_ms)) + 1600)
+            self._reset_player_rate()
+            if not self._vlc.paused:
+                self._vlc.set_paused(True)
+            if abs(self._vlc.position - target_at_play) >= 0.5:
+                self._vlc.seek_to(target_at_play, True)
+            self._scheduled_play_active = True
+            self._play_timer.start(int(max(0, play_at - now_ms)))
+            return
+
+        self._cancel_scheduled_play()
+        target = self._timeline_target_ms(now_ms)
+        diff = self._vlc.position - target  # positive = ahead of timeline
+        if self._vlc.paused:
+            if abs(diff) > 0.5:
+                self._hold_syncing(1500)
+                self._vlc.seek_to(target, False)
+            else:
+                self._hold_syncing(800)
+                self._vlc.set_paused(False)
+            self._reset_player_rate()
+        elif abs(diff) > 1.5:
+            self._hold_syncing(1500)
+            self._vlc.seek_to(target, False)
+            self._reset_player_rate()
+        elif abs(diff) > 0.25:
+            self._apply_soft_rate(diff)
+        else:
+            self._reset_player_rate()
+
+    def _on_play_timer(self):
+        """Scheduled playback start reached play_at."""
+        if not self._scheduled_play_active:
+            return
+        self._scheduled_play_active = False
+        if self._timeline_paused or not self._server_playing:
+            return
+        if not (self._vlc.connected and self._file_loaded):
+            return
+        now_ms = self._now_server_ms()
+        target = self._timeline_target_ms(now_ms)
+        diff = self._vlc.position - target
+        self._hold_syncing(1500)
+        self._reset_player_rate()
+        if self._vlc.paused:
+            if abs(diff) > 0.75:
+                self._vlc.seek_to(target, False)
+            else:
+                self._vlc.set_paused(False)
+        elif abs(diff) > 1.5:
+            self._vlc.seek_to(target, False)
+
+    def _apply_soft_rate(self, drift: float):
+        setter = getattr(self._vlc, "set_rate", None)
+        if not callable(setter):
+            return
+        # positive drift (ahead) → slow down slightly; negative → speed up
+        rate = round(1.0 - max(-0.05, min(0.05, drift * 0.05)), 3)
+        if abs(rate - self._rate_applied) < 0.004:
+            return
+        try:
+            setter(rate)
+            self._rate_applied = rate
+        except Exception:
+            pass
+
+    def _soft_drift_check(self):
+        """Local-only soft drift correction against the v2 timeline."""
+        if not self._is_v2_timeline():
+            return
+        if self._telemetry_enabled and self._vlc.connected and self._file_loaded:
+            now = time.monotonic()
+            if now - self._last_telemetry_log >= 5.0:
+                self._last_telemetry_log = now
+                try:
+                    snap = self._client.telemetry_snapshot()
+                except Exception:
+                    snap = {}
+                snap.update({
+                    "timeline_drift_s": round(self._vlc.position - self._timeline_target_ms(), 3),
+                    "timeline_paused": self._timeline_paused,
+                    "seq": self._timeline_seq,
+                    "scheduled": self._scheduled_play_active,
+                    "rate_applied": self._rate_applied,
+                })
+                log.info("SYNCWATCH_TELEMETRY %s", snap)
+        if not (self._vlc.connected and self._file_loaded):
+            return
+        if self._syncing or self._timeline_paused or not self._server_playing:
+            self._reset_player_rate()
+            return
+        now_ms = self._now_server_ms()
+        if self._timeline_play_at_ms and now_ms < self._timeline_play_at_ms + 300:
+            return
+        if self._vlc.paused:
+            return
+        expected = self._timeline_target_ms(now_ms)
+        drift = self._vlc.position - expected
+        if abs(drift) > 1.5:
+            self._hold_syncing(1500)
+            self._reset_player_rate()
+            self._vlc.seek_to(expected, False)
+            self._last_drift_seek = time.monotonic()
+        elif abs(drift) > 0.25:
+            self._apply_soft_rate(drift)
+        elif abs(drift) < 0.1:
+            self._reset_player_rate()
+        self._update_telemetry_tooltip()
 
     def _on_chat_received(self, username: str, message: str):
         if username == "System":
@@ -680,10 +1054,13 @@ class RoomWindow(QWidget):
         if hfs:
             self._host_file_size = hfs
 
-        # If any user is not ready, clear the all-ready flag and pause VLC
+        # If any user is not ready, clear the all-ready flag and pause player
         if not all(u.get("is_ready") for u in self._users.values()):
             if self._all_ready:
                 # Was all-ready, now someone un-readied — pause locally
+                self._server_playing = False
+                self._cancel_scheduled_play()
+                self._reset_player_rate()
                 if self._vlc.connected and self._file_loaded:
                     self._vlc.set_paused(True)
             self._all_ready = False
@@ -695,6 +1072,9 @@ class RoomWindow(QWidget):
 
     def _on_kicked(self, reason: str):
         self._sys_msg(f"You were kicked: {reason}", styles.RED)
+        self._server_playing = False
+        self._cancel_scheduled_play()
+        self._reset_player_rate()
         if self._vlc.connected:
             self._vlc.set_paused(True)
             self._vlc.show_osd(f"Kicked: {reason}", 7.0)
@@ -718,12 +1098,37 @@ class RoomWindow(QWidget):
         self._vlc.osd_clear("not_ready")
         self._vlc.osd_clear("diff_file")
         self._sys_msg("All users ready \u2014 playing!", styles.GREEN)
-        self._syncing = True
         if self._vlc.connected and self._file_loaded:
-            self._vlc.set_paused(False)
-            self._vlc.show_osd("All ready! Playing\u2026", 5.0)
-        QTimer.singleShot(500, self._clear_syncing)
+            if self._is_v2_timeline():
+                # v2 servers send a scheduled SYNC (with play_at) right before
+                # ALL_READY.  Wait for that timer; only act if no schedule is
+                # pending (late join / already-started timeline).
+                if self._scheduled_play_active and self._play_timer.isActive():
+                    pass
+                elif self._server_playing and not self._timeline_paused:
+                    now_ms = self._now_server_ms()
+                    target = self._timeline_target_ms(now_ms)
+                    if self._vlc.paused:
+                        self._hold_syncing(800)
+                        if abs(self._vlc.position - target) > 0.75:
+                            self._vlc.seek_to(target, False)
+                        else:
+                            self._vlc.set_paused(False)
+                    elif abs(self._vlc.position - target) > 1.5:
+                        self._hold_syncing(1500)
+                        self._vlc.seek_to(target, False)
+                elif self._timeline_paused and not self._server_playing:
+                    # Server has already finished auto-playing or legacy-like
+                    # fallback: follow the old behaviour.
+                    self._hold_syncing(500)
+                    self._vlc.set_paused(False)
+                self._vlc.show_osd("All ready! Playing\u2026", 5.0)
+            else:
+                self._hold_syncing(500)
+                self._vlc.set_paused(False)
+                self._vlc.show_osd("All ready! Playing\u2026", 5.0)
         self._update_ready_all_btn()
+        self._update_telemetry_tooltip()
 
     def _on_host_transferred(self, new_host: str):
         """Handle host transfer when the original host leaves."""
@@ -769,6 +1174,9 @@ class RoomWindow(QWidget):
             self._file_loaded = True
             self._is_ready = False
             self._all_ready = False
+            self._server_playing = False
+            self._cancel_scheduled_play()
+            self._reset_player_rate()
             self._refresh_ready_btn()
 
             name = os.path.basename(path)
@@ -1203,6 +1611,7 @@ class RoomWindow(QWidget):
             )
         else:
             self.file_label.setText("No file loaded")
+        self._update_telemetry_tooltip()
 
     def _refresh_ready_btn(self):
         if not self._file_loaded:
@@ -1223,6 +1632,7 @@ class RoomWindow(QWidget):
         self.status_label.setText(f"{ready}/{total} ready" if total else "No users")
 
     def _clear_syncing(self):
+        self._sync_gen = getattr(self, "_sync_gen", 0) + 1
         self._syncing = False
 
     def _sync_heartbeat(self):
@@ -1298,6 +1708,8 @@ class RoomWindow(QWidget):
         if getattr(self, '_fading_out', False):
             self._sync_timer.stop()
             self._file_label_timer.stop()
+            self._drift_timer.stop()
+            self._cancel_scheduled_play()
             for movie in self._gif_movies.values():
                 movie.stop()
             self._gif_movies.clear()
@@ -1327,6 +1739,8 @@ class RoomWindow(QWidget):
             # Clean up resources NOW (no second closeEvent)
             self._sync_timer.stop()
             self._file_label_timer.stop()
+            self._drift_timer.stop()
+            self._cancel_scheduled_play()
             for movie in self._gif_movies.values():
                 movie.stop()
             self._gif_movies.clear()
