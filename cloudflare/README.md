@@ -41,6 +41,7 @@ wss://<your-worker>.<your-subdomain>.workers.dev
 | `GITHUB_PATH` | Worker var/secret | Optional JSON file path (default `syncwatch_servers.json`) |
 | `GITHUB_BRANCH` | Worker var/secret | Optional branch name (default `main`) |
 | `GITHUB_TOKEN` | Worker secret | GitHub token with read/write access to your repository's contents |
+| `HUB_LOCATION_HINT` | Worker var/secret | Optional region hint for the Durable Object when first created: `wnam`, `enam`, `sam`, `weur`, `eeur`, `apac`, `me`, or `afr`. Cloudflare still picks the exact colo/country |
 
 Use the **same** `GITHUB_REPO` / `GITHUB_PATH` / `GITHUB_BRANCH` in the
 SyncWatch client Settings under **SERVER LIST SOURCE** so clients fetch the

@@ -4,6 +4,19 @@ import { Hub } from './hub.js';
 
 export { Hub };
 
+const HUB_ID = 'global';
+
+function getHubStub(env) {
+  const id = env.HUB.idFromName(HUB_ID);
+  // Optional region hint for new Durable Objects, e.g. wnam / enam / weur /
+  // eeur / apac / me / afr / sam. Cloudflare still chooses the exact colo.
+  const locationHint = String(env.HUB_LOCATION_HINT || '').trim();
+  if (locationHint) {
+    return env.HUB.get(id, { locationHint });
+  }
+  return env.HUB.get(id);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -17,6 +30,6 @@ export default {
 
     // The request URL keeps the public host (wss://<worker>.workers.dev), so the
     // Hub can register itself on GitHub without any extra hints.
-    return env.HUB.get(env.HUB.idFromName('global')).fetch(request);
+    return getHubStub(env).fetch(request);
   },
 };
