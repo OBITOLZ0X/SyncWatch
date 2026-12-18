@@ -5,7 +5,13 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.1.1] — 2026-12-18
+## [2.1.2] - 2026-12-18
+
+### Fixed
+- Portable Windows build now connects to WebSocket servers on Python 3.15 when PySide6/shiboken6 is bundled (`'lazy_import' object is not callable`)
+- Standard-library lazy imports (such as `concurrent.futures.ThreadPoolExecutor`) are resolved before asyncio/websockets use them, and future lazy imports are disabled for the process
+
+## [2.1.1] - 2026-12-18
 
 ### Changed
 - Server cards show a single masked address, preferring IPv4 and falling back to IPv6 when needed

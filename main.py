@@ -24,6 +24,13 @@ if getattr(sys, "frozen", False):
 else:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# Python 3.15 (PEP 810) lazy imports + PySide6/shiboken6 can leave stdlib
+# placeholders such as concurrent.futures.ThreadPoolExecutor unresolved.
+# Repair them before importing the UI or opening any WebSocket connections.
+from core.lazy_compat import install as _install_lazy_compat
+
+_install_lazy_compat()
+
 from core.paths import get_log_path
 
 # Configure logging — file (always in _data/logs/) + console
