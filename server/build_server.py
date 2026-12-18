@@ -128,9 +128,16 @@ def package():
         print(f"    {entry}{tag}")
     print(f"\n  -> Run: {new_exe}")
     print("\n  Tips:")
-    print("    - Copy .env.example to .env and fill tokens:")
-    print("        SYNCWATCH_GITHUB_TOKEN=ghp_xxx")
+    print("    - Copy .env.example to .env and fill in YOUR own values:")
+    print("        SYNCWATCH_GITHUB_REPO=your-username/your-repo")
+    print("        SYNCWATCH_GITHUB_PATH=syncwatch_servers.json")
+    print("        SYNCWATCH_GITHUB_BRANCH=main")
+    print("        SYNCWATCH_GITHUB_TOKEN=your_github_token")
     print("        SYNCWATCH_PORT=8765")
+    print("    - For Cloudflare Workers, see cloudflare/README.md and configure")
+    print("        GITHUB_REPO, GITHUB_PATH, GITHUB_BRANCH, GITHUB_TOKEN there.")
+    print("    - In the SyncWatch client Settings enter the same repository,")
+    print("        branch, and JSON path under SERVER LIST SOURCE.")
     print("    - Then run: ./server  (Linux)  or  server.exe (Windows)")
 
 

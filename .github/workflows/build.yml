@@ -125,7 +125,7 @@ jobs:
           Section: video
           Priority: optional
           Architecture: amd64
-          Maintainer: OBITOLZ0X <https://github.com/OBITOLZ0X>
+          Maintainer: SyncWatch Contributors
           Description: SyncWatch — Watch Together, Perfectly Synced
            Synchronized video playback for friends with VLC & MPV support.
           DEBCTRL
@@ -138,7 +138,7 @@ jobs:
           Section: video
           Priority: optional
           Architecture: amd64
-          Maintainer: OBITOLZ0X
+          Maintainer: SyncWatch Contributors
           Description: SyncWatch
            SyncWatch" > deb/DEBIAN/control
           fi
@@ -210,12 +210,13 @@ jobs:
 
             **Linux:**
             ```bash
-            curl -fsSL https://raw.githubusercontent.com/OBITOLZ0X/SyncWatch/main/scripts/install.sh | bash
+            curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/install.sh | SYNCWATCH_REPO="${{ github.repository }}" bash
             ```
 
             **Windows (PowerShell):**
             ```powershell
-            irm https://raw.githubusercontent.com/OBITOLZ0X/SyncWatch/main/scripts/install.ps1 | iex
+            $env:SYNCWATCH_REPO = "${{ github.repository }}"
+            irm "https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/install.ps1" | iex
             ```
 
             ### 📦 Manual Downloads
@@ -233,6 +234,6 @@ jobs:
             Just re-run the installer — it will auto-update to the latest version.
 
             ---
-            **Full Changelog:** https://github.com/OBITOLZ0X/SyncWatch/compare/${{ github.ref_name }}...HEAD
+            **Full Changelog:** https://github.com/${{ github.repository }}/compare/${{ github.ref_name }}...HEAD
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

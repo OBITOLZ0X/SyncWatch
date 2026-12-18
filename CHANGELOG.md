@@ -5,6 +5,19 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-18
+
+### Changed
+- Server-list discovery is now fully self-configurable: **Settings → SERVER LIST SOURCE** stores your own GitHub repository (`owner/repo`), branch, and JSON path, with `SYNCWATCH_SERVERS_REPO` / `SYNCWATCH_SERVERS_BRANCH` / `SYNCWATCH_SERVERS_PATH` environment fallbacks; no repository is hardcoded in the client
+- Unconfigured clients show clear setup instructions instead of fetching a built-in server list
+- `server host/server.py` (and `server/server.py`) now accept `SYNCWATCH_GITHUB_REPO`, `SYNCWATCH_GITHUB_PATH`, `SYNCWATCH_GITHUB_BRANCH`, `SYNCWATCH_GITHUB_TOKEN`, and optional `SYNCWATCH_PUBLIC_URL`; they print a setup guide when unconfigured and register/cleanup only in the configured repository and branch
+- Cloudflare Worker (`cloudflare/src/hub.js`) reads `GITHUB_REPO`, `GITHUB_PATH`, `GITHUB_BRANCH`, and `GITHUB_TOKEN` from Worker env/secrets and skips registration with setup instructions when unconfigured
+- Install scripts now require `SYNCWATCH_REPO` and no longer default to a fixed repository
+- CI release notes, installers, docs, metadata, and tests now use generic placeholders or dynamic repository values
+
+### Removed
+- Personal GitHub repository/account references and Cloudflare account IDs/worker endpoints from code, docs, scripts, and workflows
+
 ## [2.1.3] - 2026-12-18
 
 ### Fixed

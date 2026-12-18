@@ -2,10 +2,21 @@
 SyncWatch Server - Multi-room public sync server.
 
 Usage:
-    python server.py [--port PORT] [--github-token TOKEN]
+    python server.py [--port PORT] [--repo OWNER/REPO] [--github-token TOKEN]
 
-When --github-token is provided, the server registers itself in the
-syncwatch_servers.json file on GitHub so clients can discover it.
+The server registers itself in a server-list JSON file in your own GitHub
+repository so SyncWatch clients configured with the same repository/branch/
+path can discover it. Configure it with environment variables (or .env):
+
+    SYNCWATCH_GITHUB_REPO     your GitHub repository, e.g. owner/repo
+    SYNCWATCH_GITHUB_PATH     JSON file path (default: syncwatch_servers.json)
+    SYNCWATCH_GITHUB_BRANCH   branch name (default: main)
+    SYNCWATCH_GITHUB_TOKEN    GitHub token with contents read/write access
+    SYNCWATCH_PUBLIC_URL      optional public URL (e.g. wss://your-worker...)
+
+Run with --help to see the full setup guide. For the Cloudflare Worker
+deployment see cloudflare/README.md and configure the Worker with the same
+repository settings (GITHUB_REPO, GITHUB_PATH, GITHUB_BRANCH, GITHUB_TOKEN).
 """
 import argparse
 import asyncio
@@ -19,6 +30,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Dict, Optional
+from urllib.parse import quote
 
 import ssl
 
@@ -130,6 +142,85 @@ if not env_loaded:
     # Final manual fallback
     if _load_dotenv_file(os.path.join(os.getcwd(), ".env")):
         log.info("Loaded .env (manual) from current directory")
+
+
+# ── Server registry configuration (your own GitHub repo) ──
+DEFAULT_GITHUB_PATH = "syncwatch_servers.json"
+DEFAULT_GITHUB_BRANCH = "main"
+
+
+def _normalize_github_repo(value: str) -> str:
+    """Normalize a GitHub repository input to 'owner/repo' (or '')."""
+    text = (value or "").strip()
+    if not text:
+        return ""
+    lower = text.lower()
+    for prefix in (
+        "https://github.com/",
+        "http://github.com/",
+        "https://www.github.com/",
+        "http://www.github.com/",
+        "github.com/",
+        "www.github.com/",
+    ):
+        if lower.startswith(prefix):
+            text = text[len(prefix):]
+            break
+    text = text.split("?", 1)[0].split("#", 1)[0].strip("/")
+    if text.lower().endswith(".git"):
+        text = text[:-4]
+    parts = [part for part in text.split("/") if part]
+    if len(parts) < 2:
+        return ""
+    return f"{parts[0]}/{parts[1]}"
+
+
+def _normalize_github_path(value: str) -> str:
+    text = (value or "").strip().replace("\\", "/").strip("/")
+    return text or DEFAULT_GITHUB_PATH
+
+
+def _normalize_github_branch(value: str) -> str:
+    return (value or "").strip() or DEFAULT_GITHUB_BRANCH
+
+
+def _setup_guide_text(port: int = 8765) -> str:
+    return f"""\
+================================================================
+  SyncWatch Server - configure your own server list (GitHub)
+================================================================
+This server does not use anyone else's repository. To make it appear in
+your own SyncWatch server list, configure your own GitHub repository:
+
+  1. Use your own GitHub repository (or your fork) and create a server-list
+     JSON file there, e.g. syncwatch_servers.json containing: []
+
+  2. Create a GitHub token that can read/write repository contents.
+
+  3. Put these values in a .env file next to the server or in environment
+     variables (CLI flags --repo, --path, --branch, --github-token,
+     --public-url also work):
+       SYNCWATCH_GITHUB_REPO=your-username/your-repo
+       SYNCWATCH_GITHUB_PATH=syncwatch_servers.json
+       SYNCWATCH_GITHUB_BRANCH=main
+       SYNCWATCH_GITHUB_TOKEN=your_github_token
+       SYNCWATCH_PUBLIC_URL=ws://YOUR_PUBLIC_ADDRESS:{port}
+         (optional; e.g. wss://your-worker.your-subdomain.workers.dev)
+
+  4. Start the server. It registers itself in your repository's JSON file.
+
+  5. In the SyncWatch client open Settings and enter the SAME repository
+     (owner/repo), branch, and JSON file path under SERVER LIST SOURCE.
+
+  6. Optional Cloudflare Workers + Durable Object server: deploy the code
+     in cloudflare/ (see cloudflare/README.md) using YOUR Cloudflare
+     account and set the Worker's GITHUB_REPO, GITHUB_PATH, GITHUB_BRANCH
+     and GITHUB_TOKEN to your own repository and token. Never publish to
+     someone else's server list.
+
+The server can still run locally without registration, but it will not
+appear in any server list until the values above are configured.
+================================================================"""
 
 
 # ── Protocol constants (mirror core/protocol.py) ─────────
@@ -755,14 +846,48 @@ class SyncWatchServer:
     """Multi-room WebSocket server that manages many rooms."""
 
     def __init__(self, host: str = "0.0.0.0", port: int = 8765,
-                 github_token: str = ""):
+                 github_token: str = "", github_repo: str = "",
+                 github_path: str = DEFAULT_GITHUB_PATH,
+                 github_branch: str = DEFAULT_GITHUB_BRANCH,
+                 public_url: str = ""):
         self.host = host
         self.port = port
-        self.github_token = github_token
+        self.github_token = (github_token or "").strip()
+        self.github_repo = _normalize_github_repo(github_repo)
+        self.github_path = _normalize_github_path(github_path)
+        self.github_branch = _normalize_github_branch(github_branch)
         self._rooms: Dict[str, Room] = {}
         self._server = None
-        self._public_url: str = ""
+        self._public_url: str = (public_url or "").strip()
         self._country: str = "Unknown"
+
+    @property
+    def registry_configured(self) -> bool:
+        """True when both a GitHub repo and token are configured."""
+        return bool(self.github_repo and self.github_token)
+
+    @property
+    def github_api_url(self) -> str:
+        """Contents API URL for the configured server-list file."""
+        if not self.github_repo:
+            return ""
+        path = quote(self.github_path, safe="/")
+        return f"https://api.github.com/repos/{self.github_repo}/contents/{path}"
+
+    @property
+    def github_get_url(self) -> str:
+        """Contents API URL for reading from the configured branch."""
+        if not self.github_api_url:
+            return ""
+        ref = quote(self.github_branch, safe="")
+        return f"{self.github_api_url}?ref={ref}"
+
+    def github_headers(self) -> dict:
+        return {
+            "Authorization": f"token {self.github_token}",
+            "User-Agent": "SyncWatchServer/1.0",
+            "Accept": "application/vnd.github.v3+json",
+        }
 
     def get_public_ip(self) -> str:
         """Get the server's public IP address."""
@@ -847,8 +972,13 @@ class SyncWatchServer:
         This ensures multiple servers can register concurrently without
         overwriting each other's data.
         """
-        if not self.github_token:
-            log.info("No GitHub token provided — skipping server registration")
+        if not self.registry_configured:
+            if not self.github_repo:
+                log.warning("No GitHub repository configured "
+                            "(set SYNCWATCH_GITHUB_REPO=owner/repo) - skipping registration")
+            else:
+                log.warning("No GitHub token provided "
+                            "(set SYNCWATCH_GITHUB_TOKEN) - skipping registration")
             return
 
         # Use the configured public URL if set, otherwise fall back to public IP
@@ -873,12 +1003,9 @@ class SyncWatchServer:
 
         log.info("Registering server: %s [%s]", self._public_url, self._country)
 
-        repo_url = "https://api.github.com/repos/OBITOLZ0X/SyncWatch/contents/syncwatch_servers.json"
-        headers = {
-            "Authorization": f"token {self.github_token}",
-            "User-Agent": "SyncWatchServer/1.0",
-            "Accept": "application/vnd.github.v3+json",
-        }
+        repo_url = self.github_get_url
+        write_url = self.github_api_url
+        headers = self.github_headers()
 
         for attempt in range(retries):
             servers = []
@@ -937,6 +1064,7 @@ class SyncWatchServer:
             payload_dict = {
                 "message": f"Register server: {self._public_url}",
                 "content": new_content_b64,
+                "branch": self.github_branch,
             }
             if sha:
                 payload_dict["sha"] = sha
@@ -944,7 +1072,7 @@ class SyncWatchServer:
             payload = json.dumps(payload_dict).encode()
 
             req = urllib.request.Request(
-                repo_url,
+                write_url,
                 data=payload,
                 headers={**headers, "Content-Type": "application/json"},
                 method="PUT",
@@ -972,16 +1100,13 @@ class SyncWatchServer:
 
     def remove_from_github(self):
         """Remove this server from the GitHub JSON on shutdown."""
-        if not self.github_token or not self._public_url:
+        if not self.registry_configured or not self._public_url:
             return
 
-        log.info("Removing server from GitHub: %s", self._public_url)
-        repo_url = "https://api.github.com/repos/OBITOLZ0X/SyncWatch/contents/syncwatch_servers.json"
-        headers = {
-            "Authorization": f"token {self.github_token}",
-            "User-Agent": "SyncWatchServer/1.0",
-            "Accept": "application/vnd.github.v3+json",
-        }
+        log.info("Removing server from GitHub registry: %s", self._public_url)
+        repo_url = self.github_get_url
+        write_url = self.github_api_url
+        headers = self.github_headers()
 
         try:
             req = urllib.request.Request(repo_url, headers=headers)
@@ -1012,10 +1137,11 @@ class SyncWatchServer:
             "message": f"Remove server: {self._public_url}",
             "content": new_content_b64,
             "sha": sha,
+            "branch": self.github_branch,
         }).encode()
 
         req = urllib.request.Request(
-            repo_url, data=payload,
+            write_url, data=payload,
             headers={**headers, "Content-Type": "application/json"},
             method="PUT",
         )
@@ -1033,14 +1159,17 @@ class SyncWatchServer:
         """
         if not self.github_token:
             return {"removed": 0, "online": 0, "error": "No GitHub token configured"}
+        if not self.registry_configured:
+            return {
+                "removed": 0,
+                "online": 0,
+                "error": "Server registry is not configured (set SYNCWATCH_GITHUB_REPO and SYNCWATCH_GITHUB_TOKEN)",
+            }
 
         log.info("Cleanup: fetching servers list from GitHub\u2026")
-        repo_url = "https://api.github.com/repos/OBITOLZ0X/SyncWatch/contents/syncwatch_servers.json"
-        headers = {
-            "Authorization": f"token {self.github_token}",
-            "User-Agent": "SyncWatchServer/1.0",
-            "Accept": "application/vnd.github.v3+json",
-        }
+        repo_url = self.github_get_url
+        write_url = self.github_api_url
+        headers = self.github_headers()
 
         try:
             req = urllib.request.Request(repo_url, headers=headers)
@@ -1120,9 +1249,10 @@ class SyncWatchServer:
                 "message": f"Cleanup: removed {len(offline)} dead servers, {len(online)} remain",
                 "content": new_b64,
                 "sha": sha,
+                "branch": self.github_branch,
             }).encode()
             req = urllib.request.Request(
-                repo_url, data=payload,
+                write_url, data=payload,
                 headers={**headers, "Content-Type": "application/json"},
                 method="PUT",
             )
@@ -1222,8 +1352,11 @@ class SyncWatchServer:
 
     async def start(self):
         """Start the multi-room WebSocket server."""
-        # Register on GitHub with the server's public address
-        self.register_on_github()
+        # Register on GitHub with the server's public address (user's own repo)
+        if self.registry_configured:
+            self.register_on_github()
+        else:
+            print(_setup_guide_text(self.port))
 
         self._server = await websockets.serve(
             self.global_handler,
@@ -1258,7 +1391,11 @@ class SyncWatchServer:
 
 # ── Main entry point ─────────────────────────────────────
 def main():
-    parser = argparse.ArgumentParser(description="SyncWatch Multi-Room Server")
+    parser = argparse.ArgumentParser(
+        description="SyncWatch Multi-Room Server",
+        epilog=_setup_guide_text(),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--port", "-p", type=int,
                         default=int(os.environ.get("SYNCWATCH_PORT", 8765)),
                         dest="port_flag",
@@ -1268,7 +1405,23 @@ def main():
     parser.add_argument("--github-token", "-t", type=str,
                         default=os.environ.get("SYNCWATCH_GITHUB_TOKEN", ""),
                         dest="github_token_flag",
-                        help="GitHub token for server registration")
+                        help="GitHub token for registering in YOUR server list")
+    parser.add_argument("--repo", "--github-repo", dest="github_repo",
+                        default=os.environ.get("SYNCWATCH_GITHUB_REPO", ""),
+                        help="Your GitHub repository as owner/repo "
+                             "(default: SYNCWATCH_GITHUB_REPO env)")
+    parser.add_argument("--path", "--github-path", dest="github_path",
+                        default=os.environ.get("SYNCWATCH_GITHUB_PATH", DEFAULT_GITHUB_PATH),
+                        help="Path to the server-list JSON file in your repo "
+                             f"(default: {DEFAULT_GITHUB_PATH})")
+    parser.add_argument("--branch", "--github-branch", dest="github_branch",
+                        default=os.environ.get("SYNCWATCH_GITHUB_BRANCH", DEFAULT_GITHUB_BRANCH),
+                        help="Git branch containing the server-list file "
+                             f"(default: {DEFAULT_GITHUB_BRANCH})")
+    parser.add_argument("--public-url", dest="public_url",
+                        default=os.environ.get("SYNCWATCH_PUBLIC_URL", ""),
+                        help="Public URL announced to clients "
+                             "(default: SYNCWATCH_PUBLIC_URL env or ws://<public-ip>:<port>)")
     # Parse known args first to avoid positional/flag conflicts
     args, remaining = parser.parse_known_args()
 
@@ -1296,6 +1449,10 @@ def main():
         host=args.host,
         port=final_port,
         github_token=final_github_token,
+        github_repo=args.github_repo,
+        github_path=args.github_path,
+        github_branch=args.github_branch,
+        public_url=args.public_url,
     )
 
     try:

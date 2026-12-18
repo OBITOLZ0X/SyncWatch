@@ -5,6 +5,7 @@ Uses QSettings for persistent storage instead of a JSON file.
 Supports creating rooms on external servers only (no self-hosting).
 """
 import logging
+import os
 from threading import Thread
 
 from PySide6.QtWidgets import (
@@ -25,6 +26,13 @@ from core.display import server_display_addr
 from core.token_utils import decode_token, encode_server_token
 from core.paths import get_settings_path
 from core.servers_manager import ServersManager
+from core.registry_config import (
+    DEFAULT_BRANCH,
+    DEFAULT_PATH,
+    ENV_BRANCH,
+    ENV_PATH,
+    ENV_REPO,
+)
 
 log = logging.getLogger(__name__)
 
@@ -746,6 +754,13 @@ class MainWindow(QWidget):
         if self._scanning:
             return  # Already scanning
 
+        if not self._servers_manager.is_configured():
+            self._all_servers = []
+            self._clear_server_cards()
+            self._server_list_stack.setCurrentIndex(1)
+            self._server_info_label.setText(self._servers_manager.setup_instructions())
+            return
+
         self._scanning = True
         self._clear_server_cards()
         self._server_info_label.setText("Scanning servers\u2026")
@@ -786,6 +801,9 @@ class MainWindow(QWidget):
         self._server_list_stack.setCurrentIndex(1)
 
         if not servers:
+            if not self._servers_manager.is_configured():
+                self._server_info_label.setText(self._servers_manager.setup_instructions())
+                return
             err = self._servers_manager.get_last_error()
             self._server_info_label.setText(
                 "No servers found. Try refreshing."
@@ -1003,6 +1021,47 @@ class MainWindow(QWidget):
         lay.addLayout(mpv_row)
         lay.addSpacing(12)
 
+        # ── Server list source (user's own GitHub repository) ──
+        server_lbl = QLabel("SERVER LIST SOURCE  —  YOUR GITHUB REPOSITORY")
+        server_lbl.setObjectName("fieldLabel")
+        lay.addWidget(server_lbl)
+
+        self.s_server_repo = QLineEdit()
+        self.s_server_repo.setPlaceholderText("owner/repo  (your own GitHub repository)")
+        lay.addWidget(self.s_server_repo)
+        lay.addSpacing(6)
+
+        server_row = QHBoxLayout()
+        server_row.setSpacing(8)
+        branch_col = QVBoxLayout()
+        branch_lbl = QLabel("BRANCH")
+        branch_lbl.setObjectName("fieldLabel")
+        branch_col.addWidget(branch_lbl)
+        self.s_server_branch = QLineEdit()
+        self.s_server_branch.setPlaceholderText(DEFAULT_BRANCH)
+        branch_col.addWidget(self.s_server_branch)
+        server_row.addLayout(branch_col, stretch=1)
+
+        path_col = QVBoxLayout()
+        path_lbl = QLabel("JSON FILE PATH")
+        path_lbl.setObjectName("fieldLabel")
+        path_col.addWidget(path_lbl)
+        self.s_server_path = QLineEdit()
+        self.s_server_path.setPlaceholderText(DEFAULT_PATH)
+        path_col.addWidget(self.s_server_path)
+        server_row.addLayout(path_col, stretch=2)
+        lay.addLayout(server_row)
+
+        server_hint = QLabel(
+            "SyncWatch fetches its server list from your own repository. "
+            "Use the same repository, branch, and JSON path in server host / "
+            "your Cloudflare Worker. Do not point this at someone else's repo."
+        )
+        server_hint.setObjectName("infoLabel")
+        server_hint.setWordWrap(True)
+        lay.addWidget(server_hint)
+        lay.addSpacing(12)
+
         lay.addSpacing(8)
         theme_lbl = QLabel("THEME")
         theme_lbl.setObjectName("fieldLabel")
@@ -1046,6 +1105,19 @@ class MainWindow(QWidget):
         s = self._qsettings
         self.s_vlc.setText(s.value("vlc_path", ""))
         self.s_mpv.setText(s.value("mpv_path", ""))
+        repo = str(s.value("servers_repo", "") or "").strip()
+        if not repo:
+            repo = os.environ.get(ENV_REPO, "").strip()
+        branch = str(s.value("servers_branch", "") or "").strip()
+        if not branch:
+            branch = os.environ.get(ENV_BRANCH, "").strip() or DEFAULT_BRANCH
+        path = str(s.value("servers_path", "") or "").strip()
+        if not path:
+            path = os.environ.get(ENV_PATH, "").strip() or DEFAULT_PATH
+        self.s_server_repo.setText(repo)
+        self.s_server_branch.setText(branch)
+        self.s_server_path.setText(path)
+        self._servers_manager.configure(repo, branch, path)
         self._player_choice = s.value("player", "vlc")
         self._set_player(self._player_choice)
         username = s.value("username", "")
@@ -1062,6 +1134,13 @@ class MainWindow(QWidget):
         s = self._qsettings
         s.setValue("vlc_path", self.s_vlc.text().strip())
         s.setValue("mpv_path", self.s_mpv.text().strip())
+        repo = self.s_server_repo.text().strip()
+        branch = self.s_server_branch.text().strip() or DEFAULT_BRANCH
+        path = self.s_server_path.text().strip() or DEFAULT_PATH
+        s.setValue("servers_repo", repo)
+        s.setValue("servers_branch", branch)
+        s.setValue("servers_path", path)
+        self._servers_manager.configure(repo, branch, path)
         s.setValue("player", self._player_choice)
         # Get username from whichever field is filled
         username = self.h_user_server.text().strip() or self.j_user.text().strip()
@@ -1078,7 +1157,19 @@ class MainWindow(QWidget):
 
     def _on_save(self):
         self._save_settings()
+        cfg = self._servers_manager.config
+        if cfg.repo:
+            self.s_server_repo.setText(cfg.repo)
+        self.s_server_branch.setText(cfg.branch)
+        self.s_server_path.setText(cfg.path)
         QMessageBox.information(self, "Settings", "Settings saved.")
+        if self._servers_manager.is_configured():
+            self._refresh_server_list(force=True)
+        elif not self._scanning:
+            self._all_servers = []
+            self._clear_server_cards()
+            self._server_list_stack.setCurrentIndex(1)
+            self._server_info_label.setText(self._servers_manager.setup_instructions())
 
     def _set_theme(self, name: str):
         styles.set_theme(name)

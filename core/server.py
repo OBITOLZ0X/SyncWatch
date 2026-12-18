@@ -13,6 +13,10 @@ from .protocol import MsgType, UserInfo, encode, decode
 log = logging.getLogger(__name__)
 
 
+class _CleanupListNotConfigured(Exception):
+    """Raised internally when no server-list repository is configured."""
+
+
 class SyncServer:
     """WebSocket server managing a single synchronized room."""
 
@@ -879,14 +883,19 @@ class SyncServer:
                 
                 # Try to import token_utils for encrypted storage
                 try:
-                    from .token_utils import server_data_encrypt, server_data_decrypt
+                    from .registry_config import resolve_server_registry_config
                     from urllib.request import Request, urlopen
-                    from urllib.error import URLError
-                    import base64
 
-                    # Fetch current servers from GitHub
-                    GITHUB_SERVERS_URL = "https://raw.githubusercontent.com/OBITOLZ0X/SyncWatch/main/syncwatch_servers.json"
-                    req = Request(GITHUB_SERVERS_URL, headers={"User-Agent": "SyncWatch/2.0"})
+                    config = resolve_server_registry_config()
+                    if not config.configured:
+                        log.info(
+                            "Cleanup: server list repository is not configured; "
+                            "skipping GitHub list update"
+                        )
+                        raise _CleanupListNotConfigured()
+
+                    # Fetch current servers from the user's configured repository
+                    req = Request(config.raw_url, headers={"User-Agent": "SyncWatch/2.0"})
                     # Linux/Windows SSL fix: try certifi then unverified
                     import ssl as _ssl2
                     def _fetch_raw(_req):
@@ -924,6 +933,8 @@ class SyncServer:
                         log.info("Cleanup: Removed %d offline servers from list", 
                                 len(current_servers) - len(updated_servers))
                         # Note: Can't update GitHub without token on client, so this is logged
+                except _CleanupListNotConfigured:
+                    pass
                 except Exception as e:
                     log.warning("Cleanup: Failed to update GitHub servers list: %s", e)
             except Exception as e:

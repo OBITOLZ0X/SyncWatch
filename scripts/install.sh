@@ -3,14 +3,18 @@
 # Installs the latest SyncWatch release from GitHub.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/OBITOLZ0X/SyncWatch/main/scripts/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/OBITOLZ0X/SyncWatch/main/scripts/install.sh | sudo bash  # system-wide
+#   SYNCWATCH_REPO="<owner>/<repo>" bash install.sh
+#   SYNCWATCH_REPO="<owner>/<repo>"
+#   curl -fsSL "https://raw.githubusercontent.com/${SYNCWATCH_REPO}/main/scripts/install.sh" | bash
 #   bash install.sh --uninstall   # uninstall
 #   bash install.sh --help       # help
+#
+# SYNCWATCH_REPO must be set to the GitHub repository (owner/repo) that
+# hosts your SyncWatch releases (for example your own fork).
 
 set -e
 
-REPO="OBITOLZ0X/SyncWatch"
+REPO="${SYNCWATCH_REPO:-}"
 APP="SyncWatch"
 BIN_NAME="syncwatch"
 
@@ -30,11 +34,13 @@ error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 header()  { echo -e "${CYAN}${BOLD}$*${NC}"; }
 
 usage() {
+    local display_repo="${REPO:-<owner>/<repo>}"
     cat <<EOF
 SyncWatch Installer for Linux
 
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh | bash
+  SYNCWATCH_REPO="<owner>/<repo>" bash install.sh
+  curl -fsSL "https://raw.githubusercontent.com/${display_repo}/main/scripts/install.sh" | SYNCWATCH_REPO="<owner>/<repo>" bash
   ./install.sh [OPTIONS]
 
 Options:
@@ -46,7 +52,8 @@ Options:
   --force           Force reinstall even if already installed
 
 Environment:
-  SYNCWATCH_NO_DESKTOP=1   Skip desktop entry
+  SYNCWATCH_REPO=<owner>/<repo>   GitHub repository hosting your releases (required)
+  SYNCWATCH_NO_DESKTOP=1          Skip desktop entry
 
 EOF
 }
@@ -72,6 +79,15 @@ done
 
 # Allow env var to skip desktop
 [[ "${SYNCWATCH_NO_DESKTOP:-0}" == "1" ]] && NO_DESKTOP=1
+
+# Require an explicit repository (never default to someone else's repo)
+if [[ "$DO_UNINSTALL" -ne 1 && -z "$REPO" ]]; then
+    error "SYNCWATCH_REPO is not set."
+    echo "Set it to the GitHub repository that hosts your SyncWatch releases, e.g.:" >&2
+    echo '  export SYNCWATCH_REPO="<owner>/<repo>"' >&2
+    echo "Or copy/fork this project and run the installer from your own repository." >&2
+    exit 1
+fi
 
 # Detect install prefix
 detect_prefix() {
@@ -421,7 +437,7 @@ fi
 cat > "$BIN_DIR/syncwatch-uninstall" << 'UNINSTALL_EOF'
 #!/usr/bin/env bash
 set -e
-REPO="OBITOLZ0X/SyncWatch"
+REPO="${SYNCWATCH_REPO:-}"
 echo "Uninstalling SyncWatch..."
 for p in "$HOME/.local/bin/syncwatch" "/usr/local/bin/syncwatch" "$HOME/.local/bin/syncwatch-uninstall" "/usr/local/bin/syncwatch-uninstall"; do
     [[ -f "$p" ]] && rm -f "$p" && echo "Removed $p"

@@ -1,7 +1,7 @@
 """End-to-end protocol test for the SyncWatch Cloudflare Worker.
 
 Usage:
-    python e2e_test.py [wss://syncwatch.anyalzbot.workers.dev]
+    python e2e_test.py wss://<your-worker>.<your-subdomain>.workers.dev
 """
 import asyncio
 import json
@@ -10,7 +10,11 @@ import uuid
 
 import websockets
 
-URL = sys.argv[1] if len(sys.argv) > 1 else "wss://syncwatch.anyalzbot.workers.dev"
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+    print("Usage: python e2e_test.py wss://<your-worker>.<your-subdomain>.workers.dev")
+    sys.exit(0 if len(sys.argv) >= 2 else 2)
+
+URL = sys.argv[1]
 
 
 def enc(t, **kw):

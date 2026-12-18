@@ -3,31 +3,33 @@
 A port of `server host/server.py` (multi-room SyncWatch WebSocket server) to a
 Cloudflare Worker + a single Durable Object (`Hub`) that owns all rooms.
 
-**Public endpoint:** `wss://syncwatch.anyalzbot.workers.dev`
+Deploy this under **your own** Cloudflare account and configure it to publish
+to **your own** GitHub repository's server-list JSON file. No account ID,
+worker URL, or GitHub repository is hardcoded in this project.
 
 ## How it works
 
 ```
 client ──wss──► Worker (src/index.js) ──► Hub Durable Object (src/hub.js)
                                             ├── rooms: Map<name, Room>  (src/room.js)
-                                            └── registers itself + cleans up servers on GitHub
+                                            └── registers itself + cleans up servers in YOUR repo
 ```
 
 - `src/index.js` — Worker entry. `/healthz` returns `ok`; everything else is
   forwarded to the `global` Hub instance.
 - `src/hub.js` — WebSocket upgrade, JOIN/ROOM_COUNT dispatch, GitHub server
-  registration (`syncwatch_servers.json`), `cleanup_request` handler, and the
-  AES-256-GCM helpers compatible with `core/token_utils.py`.
+  registration (your configured repo/branch/path), `cleanup_request` handler,
+  and the AES-256-GCM helpers compatible with `core/token_utils.py`.
 - `src/room.js` — Room state machine: sync/play/pause/heartbeat drift
   correction, chat, ready flow, kick, permissions, mute, host transfer,
   `ready_all` / `unready_all` (taken from `core/server.py`).
 - `src/protocol.js` — message types and JSON helpers.
 
 The protocol is byte-for-byte compatible with the Python server, so the
-existing SyncWatch client can connect directly with:
+SyncWatch client can connect directly with your own worker URL:
 
 ```
-wss://syncwatch.anyalzbot.workers.dev
+wss://<your-worker>.<your-subdomain>.workers.dev
 ```
 
 ## Configuration
@@ -35,37 +37,53 @@ wss://syncwatch.anyalzbot.workers.dev
 | Name | Kind | Purpose |
 | --- | --- | --- |
 | `HUB` | Durable Object binding | The single hub instance (declared in `wrangler.jsonc`) |
-| `GITHUB_TOKEN` | Worker secret | Classic PAT with `repo` scope — used to register this server in `OBITOLZ0X/SyncWatch` → `syncwatch_servers.json` and to clean up dead servers |
+| `GITHUB_REPO` | Worker var/secret | **Your own** GitHub repository as `owner/repo` (e.g. `your-name/your-repo`) |
+| `GITHUB_PATH` | Worker var/secret | Optional JSON file path (default `syncwatch_servers.json`) |
+| `GITHUB_BRANCH` | Worker var/secret | Optional branch name (default `main`) |
+| `GITHUB_TOKEN` | Worker secret | GitHub token with read/write access to your repository's contents |
 
-Secrets are **not** stored in this repo. Set them with:
+Use the **same** `GITHUB_REPO` / `GITHUB_PATH` / `GITHUB_BRANCH` in the
+SyncWatch client Settings under **SERVER LIST SOURCE** so clients fetch the
+list from your repository.
+
+If `GITHUB_REPO` or `GITHUB_TOKEN` is missing, the Worker still serves rooms
+but skips registration and logs setup instructions — it never falls back to
+someone else's repository.
+
+Secrets are **not** stored in this repo. For local development copy
+`.dev.vars.example` to `.dev.vars` (already gitignored), or set Worker
+secrets/vars with Wrangler:
 
 ```powershell
+cd cloudflare
 npx wrangler secret put GITHUB_TOKEN
+# Set the repo settings as vars/secrets too (use your own values):
+npx wrangler secret put GITHUB_REPO
+npx wrangler secret put GITHUB_PATH
+npx wrangler secret put GITHUB_BRANCH
 ```
 
-or via the API:
-
-```powershell
-$body = @{ name = 'GITHUB_TOKEN'; text = '<pat>'; type = 'secret_text' } | ConvertTo-Json -Compress
-curl.exe -X PUT "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/workers/scripts/syncwatch/secrets" `
-  -H "Authorization: Bearer <CF_API_TOKEN>" -H "Content-Type: application/json" --data-binary $body
-```
+> `GITHUB_REPO`, `GITHUB_PATH`, and `GITHUB_BRANCH` are non-sensitive; you may
+> also define them in `wrangler.jsonc` under `"vars"` in your own deployment
+> or in the Cloudflare dashboard. `GITHUB_TOKEN` must stay a secret.
 
 > The GitHub token is never sent to clients. Clients only receive the
 > `room_token` the host supplies when creating a room (same as Python).
 
 ## Deploy / update
 
+Use your own Cloudflare account ID and API token (never commit them):
+
 ```powershell
 cd cloudflare
 npm install
-$env:CLOUDFLARE_API_TOKEN = '<token with Workers Scripts: Edit>'
-$env:CLOUDFLARE_ACCOUNT_ID = 'c4330ea822deab2d7990fd00d478f2ec'
+$env:CLOUDFLARE_API_TOKEN = '<your token with Workers Scripts: Edit>'
+$env:CLOUDFLARE_ACCOUNT_ID = '<your Cloudflare account ID>'
 npx wrangler deploy
 ```
 
-Each deploy restarts the Durable Object; the hub re-registers itself on GitHub
-the next time a client connects, updating `last_seen`.
+Each deploy restarts the Durable Object; the hub re-registers itself in your
+GitHub repository the next time a client connects, updating `last_seen`.
 
 Tail logs:
 
@@ -75,8 +93,10 @@ npx wrangler tail
 
 ## Tests
 
+Pass your deployed worker URL explicitly:
+
 ```powershell
-python tests/e2e_test.py wss://syncwatch.anyalzbot.workers.dev
+python tests/e2e_test.py wss://<your-worker>.<your-subdomain>.workers.dev
 ```
 
 Covers join validation, room creation, file info, ready / all-ready, play +

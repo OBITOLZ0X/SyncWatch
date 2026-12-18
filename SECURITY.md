@@ -13,8 +13,7 @@
 
 Instead, please report privately:
 
-- **GitHub:** Use [Security Advisories](https://github.com/OBITOLZ0X/SyncWatch/security/advisories/new) (preferred)
-- **Email:** Open an issue with title `[SECURITY]` and minimal details — maintainer will contact you for a private channel
+- **GitHub:** Open a private security advisory from your repository's **Security → Advisories** tab (preferred). You can also open an issue with title `[SECURITY]` and minimal details — maintainer will contact you for a private channel.
 
 ### What to Include
 

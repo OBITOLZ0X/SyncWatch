@@ -2,9 +2,11 @@
 # Installs the latest SyncWatch release from GitHub.
 #
 # Usage (PowerShell):
-#   irm https://raw.githubusercontent.com/OBITOLZ0X/SyncWatch/main/scripts/install.ps1 | iex
+#   $env:SYNCWATCH_REPO = "<owner>/<repo>"   # your repository hosting releases
+#   irm "https://raw.githubusercontent.com/$env:SYNCWATCH_REPO/main/scripts/install.ps1" | iex
 #
 # Options (via environment variables before piping):
+#   SYNCWATCH_REPO=<owner>/<repo>     # GitHub repository hosting your releases (required)
 #   $env:SYNCWATCH_VERSION = "v2.0.0"   # specific version
 #   $env:SYNCWATCH_NODESKTOP = "1"      # skip desktop shortcut
 #   $env:SYNCWATCH_NOSTARTMENU = "1"    # skip start menu
@@ -15,10 +17,11 @@ param(
     [switch]$NoStartMenu,
     [switch]$Uninstall,
     [string]$InstallDir = "",
+    [string]$Repo = "",
     [switch]$Help
 )
 
-$Repo = "OBITOLZ0X/SyncWatch"
+if (-not $Repo) { $Repo = $env:SYNCWATCH_REPO }
 $AppName = "SyncWatch"
 
 # Env var overrides
@@ -36,11 +39,13 @@ function Show-Help {
 SyncWatch Installer for Windows
 
 Usage:
-  irm https://raw.githubusercontent.com/$Repo/main/scripts/install.ps1 | iex
+  `$env:SYNCWATCH_REPO = "<owner>/<repo>"
+  irm "https://raw.githubusercontent.com/`$env:SYNCWATCH_REPO/main/scripts/install.ps1" | iex
   .\install.ps1 -Version v2.0.0
   .\install.ps1 -Uninstall
 
 Options:
+  -Repo <owner/repo> GitHub repository hosting your releases (or SYNCWATCH_REPO env)
   -Version <tag>    Install specific version (default: latest)
   -NoDesktop        Skip desktop shortcut
   -NoStartMenu      Skip start menu shortcut
@@ -49,6 +54,7 @@ Options:
   -Help             Show this help
 
 Environment variables (alternative to flags):
+  SYNCWATCH_REPO=<owner>/<repo>   GitHub repository hosting your releases (required)
   SYNCWATCH_VERSION=v2.0.0
   SYNCWATCH_NODESKTOP=1
   SYNCWATCH_NOSTARTMENU=1
@@ -57,6 +63,15 @@ Environment variables (alternative to flags):
 }
 
 if ($Help) { Show-Help; exit 0 }
+
+# Require an explicit repository (never default to someone else's repo)
+if (-not $Uninstall -and -not $Repo) {
+    Write-Err "SYNCWATCH_REPO is not set."
+    Write-Host 'Set it to the GitHub repository that hosts your SyncWatch releases, e.g.:' -ForegroundColor Yellow
+    Write-Host '  $env:SYNCWATCH_REPO = "<owner>/<repo>"' -ForegroundColor White
+    Write-Host 'Or copy/fork this project and run the installer from your own repository.' -ForegroundColor White
+    exit 1
+}
 
 # ── Uninstall ──
 if ($Uninstall) {

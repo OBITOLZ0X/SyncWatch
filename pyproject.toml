@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "syncwatch"
-version = "2.1.3"
+version = "2.2.0"
 description = "Watch Together, Perfectly Synced — synchronized video watching with friends"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
-authors = [{name = "OBITOLZ0X"}]
+authors = [{name = "SyncWatch Contributors"}]
 keywords = ["sync", "video", "watch-together", "vlc", "mpv", "websocket"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -29,12 +29,6 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "certifi>=2024.2.2",
 ]
-
-[project.urls]
-Homepage = "https://github.com/OBITOLZ0X/SyncWatch"
-Repository = "https://github.com/OBITOLZ0X/SyncWatch"
-Issues = "https://github.com/OBITOLZ0X/SyncWatch/issues"
-Releases = "https://github.com/OBITOLZ0X/SyncWatch/releases"
 
 [project.scripts]
 syncwatch = "main:main"

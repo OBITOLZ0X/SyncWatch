@@ -1,0 +1,7 @@
+# Local Cloudflare Worker configuration for `wrangler dev`.
+# Copy this file to `.dev.vars` (gitignored) and fill in YOUR own values.
+# NEVER commit `.dev.vars` or real tokens.
+GITHUB_REPO=your-username/your-repo
+GITHUB_PATH=syncwatch_servers.json
+GITHUB_BRANCH=main
+GITHUB_TOKEN=your_github_token_here

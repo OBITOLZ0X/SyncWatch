@@ -4,12 +4,52 @@ import { DurableObject } from 'cloudflare:workers';
 import { MsgType, encode } from './protocol.js';
 import { Room, toInt } from './room.js';
 
-const GH_REPO_URL =
-  'https://api.github.com/repos/OBITOLZ0X/SyncWatch/contents/syncwatch_servers.json';
+// The server-list location is configured by the deployer (your own GitHub repo).
+// Required env/secrets: GITHUB_REPO (owner/repo) and GITHUB_TOKEN.
+// Optional: GITHUB_PATH (default syncwatch_servers.json), GITHUB_BRANCH (default main).
+const DEFAULT_GITHUB_PATH = 'syncwatch_servers.json';
+const DEFAULT_GITHUB_BRANCH = 'main';
 const SERVER_DATA_KEY_SEED = 'SyncWatch-Server-Data-2026';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+function normalizeGithubRepo(value) {
+  let text = String(value || '').trim();
+  if (!text) return '';
+  const lower = text.toLowerCase();
+  for (const prefix of [
+    'https://github.com/',
+    'http://github.com/',
+    'https://www.github.com/',
+    'http://www.github.com/',
+    'github.com/',
+    'www.github.com/',
+  ]) {
+    if (lower.startsWith(prefix)) {
+      text = text.slice(prefix.length);
+      break;
+    }
+  }
+  text = text.split('?')[0].split('#')[0].replace(/^\/+|\/+$/g, '');
+  if (text.toLowerCase().endsWith('.git')) text = text.slice(0, -4);
+  const parts = text.split('/').filter(Boolean);
+  if (parts.length < 2) return '';
+  return `${parts[0]}/${parts[1]}`;
+}
+
+function normalizeGithubPath(value) {
+  const cleaned = String(value || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  return cleaned || DEFAULT_GITHUB_PATH;
+}
+
+function normalizeGithubBranch(value) {
+  return String(value || '').trim() || DEFAULT_GITHUB_BRANCH;
+}
+
+function encodeRepoPath(path) {
+  return String(path).split('/').map(encodeURIComponent).join('/');
+}
 
 // ── Base64 / Base64URL helpers ──────────────────────────
 
@@ -176,11 +216,45 @@ export class Hub extends DurableObject {
     this.publicUrl = '';
     this.country = 'Unknown';
     this.githubToken = String(env.GITHUB_TOKEN || '').trim();
+    this.githubRepo = normalizeGithubRepo(env.GITHUB_REPO || '');
+    this.githubPath = normalizeGithubPath(env.GITHUB_PATH || DEFAULT_GITHUB_PATH);
+    this.githubBranch = normalizeGithubBranch(env.GITHUB_BRANCH || DEFAULT_GITHUB_BRANCH);
+    this.githubConfigured = !!(this.githubToken && this.githubRepo);
+    this.registrationNoticeShown = false;
     this.lastRegisteredAt = 0;
   }
 
+  githubSetupInstructions() {
+    return [
+      'SyncWatch Worker server list is not configured - skipping registration.',
+      'Configure YOUR OWN GitHub repo and token for this Worker:',
+      '  GITHUB_REPO=your-username/your-repo',
+      `  GITHUB_PATH=${this.githubPath}`,
+      `  GITHUB_BRANCH=${this.githubBranch}`,
+      '  GITHUB_TOKEN=<GitHub token with contents read/write>',
+      'Also set GITHUB_REPO/GITHUB_PATH/GITHUB_BRANCH/GITHUB_TOKEN as Worker',
+      'secrets/vars (wrangler secret put / wrangler.jsonc) and point the',
+      'SyncWatch client Settings at the same repository/branch/path.',
+      'Never publish to someone else\'s server list. See cloudflare/README.md.',
+    ].join('\n');
+  }
+
+  githubApiUrl() {
+    if (!this.githubRepo) return '';
+    return `https://api.github.com/repos/${this.githubRepo}/contents/${encodeRepoPath(this.githubPath)}`;
+  }
+
+  githubGetUrl() {
+    const api = this.githubApiUrl();
+    return api ? `${api}?ref=${encodeURIComponent(this.githubBranch)}` : '';
+  }
+
   triggerRegister() {
-    if (!this.githubToken) {
+    if (!this.githubConfigured) {
+      if (!this.registrationNoticeShown) {
+        this.registrationNoticeShown = true;
+        console.warn(this.githubSetupInstructions());
+      }
       this.lastRegisteredAt = Date.now();
       return;
     }
@@ -196,7 +270,7 @@ export class Hub extends DurableObject {
       const url = new URL(request.url);
       this.publicUrl = `${url.protocol === 'https:' ? 'wss' : 'ws'}://${url.host}`;
       this.triggerRegister();
-    } else if (this.githubToken && Date.now() - this.lastRegisteredAt > 30 * 60 * 1000) {
+    } else if (this.githubConfigured && Date.now() - this.lastRegisteredAt > 30 * 60 * 1000) {
       // Keep the GitHub entry's last_seen fresh without re-registering on every connection
       this.triggerRegister();
     }
@@ -406,8 +480,8 @@ export class Hub extends DurableObject {
   }
 
   async _registerOnGithub(retries = 3) {
-    if (!this.githubToken) {
-      console.log('No GitHub token provided — skipping server registration');
+    if (!this.githubConfigured) {
+      console.log('No GitHub server-list repository/token configured — skipping server registration');
       return;
     }
     if (!this.publicUrl) return;
@@ -439,7 +513,7 @@ export class Hub extends DurableObject {
       let sha = '';
 
       try {
-        const resp = await fetch(GH_REPO_URL, {
+        const resp = await fetch(this.githubGetUrl(), {
           headers,
           signal: AbortSignal.timeout(15000),
         });
@@ -450,7 +524,7 @@ export class Hub extends DurableObject {
           return;
         }
         if (resp.status === 404) {
-          console.log('syncwatch_servers.json does not exist yet — will create it');
+          console.log(`${this.githubPath} does not exist yet — will create it`);
         } else if (!resp.ok) {
           console.warn(`Failed to fetch servers file (HTTP ${resp.status}): ${await resp.text()}`);
           continue;
@@ -498,11 +572,12 @@ export class Hub extends DurableObject {
       const payload = {
         message: `Register server: ${this.publicUrl}`,
         content: newContentB64,
+        branch: this.githubBranch,
       };
       if (sha) payload.sha = sha;
 
       try {
-        const resp = await fetch(GH_REPO_URL, {
+        const resp = await fetch(this.githubApiUrl(), {
           method: 'PUT',
           headers: { ...headers, 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -532,8 +607,12 @@ export class Hub extends DurableObject {
   }
 
   async cleanupDeadServers() {
-    if (!this.githubToken) {
-      return { removed: 0, online: 0, error: 'No GitHub token configured' };
+    if (!this.githubConfigured) {
+      return {
+        removed: 0,
+        online: 0,
+        error: 'Server list is not configured (set GITHUB_REPO and GITHUB_TOKEN for this Worker)',
+      };
     }
 
     console.log('Cleanup: fetching servers list from GitHub…');
@@ -542,7 +621,7 @@ export class Hub extends DurableObject {
     let sha = '';
     let servers = [];
     try {
-      const resp = await fetch(GH_REPO_URL, {
+      const resp = await fetch(this.githubGetUrl(), {
         headers,
         signal: AbortSignal.timeout(15000),
       });
@@ -593,8 +672,9 @@ export class Hub extends DurableObject {
         message: `Cleanup: removed ${offline.length} dead servers, ${online.length} remain`,
         content: b64Encode(encrypted),
         sha,
+        branch: this.githubBranch,
       };
-      const resp = await fetch(GH_REPO_URL, {
+      const resp = await fetch(this.githubApiUrl(), {
         method: 'PUT',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

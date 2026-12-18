@@ -24,6 +24,11 @@ from urllib.error import URLError
 import ssl
 
 from core.display import resolve_host_ips, server_display_addr
+from core.registry_config import (
+    ServerRegistryConfig,
+    resolve_server_registry_config,
+    setup_instructions,
+)
 
 log = logging.getLogger(__name__)
 
@@ -61,17 +66,7 @@ try:
 except Exception:
     pass
 
-GITHUB_SERVERS_URL = (
-    "https://raw.githubusercontent.com/OBITOLZ0X/SyncWatch/main/syncwatch_servers.json"
-)
-GITHUB_API_URL = (
-    "https://api.github.com/repos/OBITOLZ0X/SyncWatch/contents/syncwatch_servers.json"
-)
 _CACHE_DURATION = 120  # seconds
-
-_GH_REPO_URL = (
-    "https://api.github.com/repos/OBITOLZ0X/SyncWatch/contents/syncwatch_servers.json"
-)
 
 # Country name -> ISO 3166-1 alpha-2 code mapping
 _COUNTRY_CODES = {
@@ -122,35 +117,51 @@ def _country_to_code(country_name: str) -> str:
 class ServersManager:
     """Fetches and caches the list of public SyncWatch servers."""
 
-    def __init__(self):
+    def __init__(self, repo: str = "", branch: str = "", path: str = ""):
         self._cache: List[Dict] = []
         self._cache_time: float = 0.0
         self._last_error: Optional[str] = None
+        self._config = resolve_server_registry_config(repo, branch, path)
+
+    def configure(self, repo: str = "", branch: str = "", path: str = "") -> None:
+        """Apply server-list repository settings and clear cached data."""
+        self._config = resolve_server_registry_config(repo, branch, path)
+        self._last_error = None
+        self.clear_cache()
+
+    @property
+    def config(self) -> ServerRegistryConfig:
+        return self._config
+
+    def is_configured(self) -> bool:
+        """Return True when a GitHub repository has been configured."""
+        return self._config.configured
+
+    @staticmethod
+    def setup_instructions() -> str:
+        return setup_instructions()
 
     def fetch_servers(self, force: bool = False) -> List[Dict]:
-        """Fetch the list of public servers from GitHub.
+        """Fetch the list of public servers from the configured GitHub file.
 
-        Returns a list of dicts::
-            {
-                "url": "ws://1.2.3.4:8765",
-                "country": "United States",
-                "country_code": "US",
-                "port": 8765,
-                "host": "1.2.3.4",
-                "status": "online",
-                "last_seen": "2026-04-30T12:00:00Z",
-                "ping_ms": 45,
-                "rooms": 0,  # number of open rooms on the server
-            }
+        The source repository/branch/path is configured in Settings (or via
+        SYNCWATCH_SERVERS_REPO / SYNCWATCH_SERVERS_BRANCH / SYNCWATCH_SERVERS_PATH).
+        When unconfigured, returns an empty list and records setup instructions
+        in ``last_error``.
         """
         now = time.time()
         if not force and self._cache and (now - self._cache_time) < _CACHE_DURATION:
             return self._cache
 
+        if not self._config.configured:
+            self._last_error = setup_instructions()
+            log.warning("Server list source is not configured; open Settings to configure it")
+            return []
+
         servers = []
         try:
             req = Request(
-                GITHUB_SERVERS_URL,
+                self._config.raw_url,
                 headers={"User-Agent": "SyncWatch/2.0"},
             )
             # Try with SSL context (fixes Windows/Linux CERTIFICATE_VERIFY_FAILED)
@@ -231,7 +242,11 @@ class ServersManager:
                     srv["rooms"] = None
 
             self._last_error = None
-            log.info("Fetched %d public servers from GitHub", len(servers))
+            log.info(
+                "Fetched %d public servers from %s",
+                len(servers),
+                self._config.repo,
+            )
 
         except URLError as e:
             self._last_error = f"Network error: {e.reason}"

@@ -5,7 +5,7 @@ Thank you for considering contributing! 🎉
 ## Quick Start
 
 ```bash
-git clone https://github.com/OBITOLZ0X/SyncWatch.git
+git clone https://github.com/<your-username>/<your-repo>.git
 cd SyncWatch
 python -m venv .venv
 source .venv/bin/activate  # Windows: .venv\Scripts\activate
