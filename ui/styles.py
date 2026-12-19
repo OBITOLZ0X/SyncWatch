@@ -615,11 +615,9 @@ QLabel#brandSub {{
     letter-spacing: 2px;
 }}
 QLabel#brandMark {{
-    font-size: 19px;
-    font-weight: 800;
-    color: {BTN_TEXT};
-    background-color: {ACCENT};
-    border-radius: 9px;
+    background: transparent;
+    border: none;
+    padding: 0;
 }}
 QLabel#mutedLabel {{
     color: {TEXT_DIM};

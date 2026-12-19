@@ -3,8 +3,99 @@ import math
 
 from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import (
-    QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
+    QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
 )
+
+LOGO_BG = "#F5F5F5"
+LOGO_FG = "#0B0B0C"
+
+
+def make_logo_image(
+    size: int,
+    background: str = LOGO_BG,
+    foreground: str = LOGO_FG,
+    supersample: int = 4,
+) -> QImage:
+    """Draw the SyncWatch mono app mark (eye + sync arrows on a mono tile)."""
+    px = max(8, int(size))
+    ss = max(1, int(supersample))
+    work = px * ss
+    img = QImage(work, work, QImage.Format_ARGB32_Premultiplied)
+    img.fill(Qt.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.scale(work / 256.0, work / 256.0)
+
+    # Mono rounded tile with a hairline edge so it reads on light surfaces.
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(background))
+    p.drawRoundedRect(QRectF(0, 0, 256, 256), 58, 58)
+    p.setPen(QPen(QColor(0, 0, 0, 40), 3.0))
+    p.setBrush(Qt.NoBrush)
+    p.drawRoundedRect(QRectF(1.5, 1.5, 253, 253), 57, 57)
+
+    col = QColor(foreground)
+    cx = cy = 128.0
+    r = 77.0
+
+    # Two clockwise sync arcs (Qt positive angles are CCW; negative span = CW).
+    pen = QPen(col, 14.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+    rect = QRectF(cx - r, cy - r, 2 * r, 2 * r)
+    p.drawArc(rect, 195 * 16, -150 * 16)   # ends at 45 deg
+    p.drawArc(rect, 15 * 16, -150 * 16)    # ends at 225 deg
+
+    def _arrow_head(angle_deg: float):
+        a = math.radians(angle_deg)
+        ux, uy = math.cos(a), -math.sin(a)       # radial outward (screen y down)
+        tx, ty = math.sin(a), math.cos(a)        # clockwise tangent (screen)
+        base = QPointF(cx + r * ux, cy + r * uy)
+        tip = QPointF(base.x() + tx * 17, base.y() + ty * 17)
+        c1 = QPointF(base.x() - tx * 3 + ux * 13, base.y() - ty * 3 + uy * 13)
+        c2 = QPointF(base.x() - tx * 3 - ux * 13, base.y() - ty * 3 - uy * 13)
+        path = QPainterPath(tip)
+        path.lineTo(c1)
+        path.lineTo(c2)
+        path.closeSubpath()
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+        p.drawPath(path)
+
+    _arrow_head(45)
+    _arrow_head(225)
+
+    # Eye outline + pupil.
+    eye = QPainterPath()
+    eye.moveTo(73, 130)
+    eye.quadTo(96, 98, 128, 98)
+    eye.quadTo(160, 98, 183, 130)
+    eye.quadTo(160, 162, 128, 162)
+    eye.quadTo(96, 162, 73, 130)
+    eye.closeSubpath()
+    p.setPen(QPen(col, 12.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+    p.drawPath(eye)
+    p.setPen(Qt.NoPen)
+    p.setBrush(col)
+    p.drawEllipse(QPointF(128, 130), 16.5, 16.5)
+
+    p.end()
+    return img.scaled(px, px, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+
+
+def make_logo_pixmap(logical_size: int, dpr: float = 0.0) -> QPixmap:
+    """High-DPI QPixmap of the mono app mark for the top-bar brand tile."""
+    size = max(8, int(logical_size))
+    if dpr <= 0:
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        dpr = float(app.devicePixelRatio()) if app is not None else 1.0
+        dpr = max(2.0, dpr)
+    px = max(8, int(round(size * dpr)))
+    pix = QPixmap.fromImage(make_logo_image(px, supersample=4))
+    pix.setDevicePixelRatio(dpr)
+    return pix
 
 
 def make_swatch_icon(color_str: str, size: int = 14) -> QIcon:

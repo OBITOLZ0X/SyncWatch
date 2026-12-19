@@ -5,6 +5,15 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.1] - 2026-12-19
+
+### Changed
+- New modern mono (white/black) app icon replacing the old blue icon: the eye + sync-arrows mark is redrawn cleanly in black on a light rounded tile, OpenCode-style, across `SyncWatch.ico`, `SyncWatch.png`, `assets/icon*.png`, `assets/icon.ico`, `server/SyncWatch.ico` and `server host/SyncWatch.ico`
+- Top-bar brand tile is now the same mono icon rendered from the shared in-code `QPainter` logo (`ui/icons.py`: `make_logo_image` / `make_logo_pixmap`) instead of an accent-colored "S", so it stays black/white in every theme and accent
+
+### Compatibility
+- Assets/UI-only release: no protocol, Worker, or server code changes (`server/server.py` and `server host/server.py` remain byte-identical) and no new server requests are introduced
+
 ## [2.6.0] - 2026-12-19
 
 ### Added
