@@ -147,8 +147,8 @@ class LocalStore:
 
     # ── preferences ──
     def accent(self) -> str:
-        val = str(self._s.value("accent", "mono") or "mono").lower()
-        return val if val in styles.ACCENT_THEMES else "mono"
+        val = str(self._s.value("accent", "blue") or "blue").lower()
+        return val if val in styles.ACCENT_THEMES else "blue"
 
     def set_accent(self, name: str):
         self._s.setValue("accent", name)

@@ -1,10 +1,10 @@
 """
 SyncWatch - Obsidian Emerald theme system.
 
-Dark (default) is a near-black neutral palette with five accent variants
-(emerald / copper / mono / rose / red); mono is the default accent.  A light
-theme is kept for backward compatibility.  All legacy palette constants remain
-importable so existing widgets and tests continue to work unchanged.
+Dark (default) is a near-black neutral palette with six accent variants
+(blue / emerald / copper / mono / rose / red); blue is the default accent.  A
+light theme is kept for backward compatibility.  All legacy palette constants
+remain importable so existing widgets and tests continue to work unchanged.
 """
 
 # ── Dark Theme Palette (Obsidian Emerald) ───────────────
@@ -37,6 +37,19 @@ _LIGHT = {
 
 # ── Accent variants (applied on top of the base palette) ─
 ACCENT_THEMES = {
+    'blue': {
+        'label': 'Blue',
+        'dark': {
+            'ACCENT': '#3B82F6', 'ACCENT_HOVER': '#60A5FA',
+            'BORDER_FOCUS': '#3B82F6', 'BG_SELECTED': '#0F1B33',
+            'BTN_TEXT': '#FFFFFF',
+        },
+        'light': {
+            'ACCENT': '#2563EB', 'ACCENT_HOVER': '#3B82F6',
+            'BORDER_FOCUS': '#2563EB', 'BG_SELECTED': '#DBEAFE',
+            'BTN_TEXT': '#FFFFFF',
+        },
+    },
     'emerald': {
         'label': 'Emerald',
         'dark': {
@@ -106,7 +119,7 @@ ACCENT_THEMES = {
 
 # ── Active colors (updated by set_theme / set_accent) ────
 _current_theme = 'dark'
-_current_accent = 'mono'
+_current_accent = 'blue'
 
 BG_DARK      = _DARK['BG_DARK']
 BG_BASE      = _DARK['BG_BASE']
@@ -171,7 +184,7 @@ def _apply_palette():
     global COLOR_READY, COLOR_WRONG_FILE, COLOR_NOT_READY, COLOR_HOST
 
     base = _DARK if _current_theme == 'dark' else _LIGHT
-    variant = ACCENT_THEMES.get(_current_accent, ACCENT_THEMES['mono'])
+    variant = ACCENT_THEMES.get(_current_accent, ACCENT_THEMES['blue'])
     src = dict(base)
     src.update(variant.get(_current_theme, {}))
 
@@ -212,11 +225,11 @@ def set_theme(name: str):
 
 
 def set_accent(name: str):
-    """Select an accent variant: emerald | copper | mono | rose | red."""
+    """Select an accent variant: blue | emerald | copper | mono | rose | red."""
     global _current_accent
-    key = (name or 'mono').strip().lower()
+    key = (name or 'blue').strip().lower()
     if key not in ACCENT_THEMES:
-        key = 'mono'
+        key = 'blue'
     _current_accent = key
     _apply_palette()
 
@@ -1254,5 +1267,6 @@ QWidget[compact="true"] QPushButton#starBtnActive {{
 """
 
 
+_apply_palette()
 DARK_STYLE = get_style()
 LIGHT_STYLE = DARK_STYLE

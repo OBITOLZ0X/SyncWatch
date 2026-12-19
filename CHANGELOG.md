@@ -5,6 +5,15 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.3] - 2026-12-19
+
+### Changed
+- Added a **Blue** accent theme (dark `#3B82F6` / light `#2563EB`) and made it the default accent on first launch; existing users keep their saved accent
+- Removed the app-icon tile from the main window top bar so the brand block shows only the SyncWatch title and tagline
+
+### Compatibility
+- Assets/UI-only release: no protocol, Worker, or server code changes (`server/server.py` and `server host/server.py` remain byte-identical) and no new server requests are introduced
+
 ## [2.6.2] - 2026-12-19
 
 ### Changed
