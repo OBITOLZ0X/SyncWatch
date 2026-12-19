@@ -1140,16 +1140,18 @@ QProgressBar::chunk {{
 
 /* ── Refresh / star / invite icon buttons ── */
 QPushButton#refreshBtn {{
-    background-color: {ACCENT};
-    border: none;
-    border-radius: 9px;
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
     padding: 0px;
 }}
 QPushButton#refreshBtn:hover {{
-    background-color: {ACCENT_HOVER};
+    background-color: {BG_HOVER};
+    border-color: {_rgba(ACCENT, 0.55)};
 }}
 QPushButton#refreshBtn:pressed {{
-    background-color: {BG_ELEVATED};
+    background-color: {accent_soft};
+    border-color: {ACCENT};
 }}
 QPushButton#starBtn, QPushButton#starBtnActive {{
     background-color: transparent;

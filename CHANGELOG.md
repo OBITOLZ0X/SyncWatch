@@ -5,6 +5,15 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.6] - 2026-12-19
+
+### Changed
+- Redesigned the server-list refresh button: neutral outlined icon button matching the other toolbar controls (instead of a loud solid-blue square) with an accent-tinted hover/pressed state
+- Replaced the hand-drawn refresh glyph with a crisp clockwise circular-arrow icon in the shared `make_icon("refresh", …)` line-icon set
+
+### Compatibility
+- Assets/UI-only release: no protocol, Worker, or server code changes (`server/server.py` and `server host/server.py` remain byte-identical) and no new server requests are introduced
+
 ## [2.6.5] - 2026-12-19
 
 ### Fixed

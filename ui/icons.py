@@ -248,6 +248,30 @@ def make_icon(name: str, size: int = 19, color_str: str = "#FFFFFF") -> QIcon:
                 QPointF(12.0 + ca * 8.6, 12.0 + sa * 8.6),
             )
 
+    elif name == "refresh":
+        # Clean clockwise circular arrow (open ring + arrowhead up-right)
+        cx, cy, r = 12.0, 12.0, 7.6
+        rect = QRectF(cx - r, cy - r, r * 2.0, r * 2.0)
+        start_deg, sweep_deg = 52.0, -296.0
+        path = QPainterPath()
+        path.arcMoveTo(rect, start_deg)
+        path.arcTo(rect, start_deg, sweep_deg)
+        p.drawPath(path)
+        ang = math.radians(start_deg)
+        px, py = cx + r * math.cos(ang), cy - r * math.sin(ang)
+        tx, ty = math.sin(ang), math.cos(ang)  # clockwise tangent at arc start
+        nx, ny = -ty, tx
+        tip = (px + tx * 2.2, py + ty * 2.2)
+        bx, by = px - tx * 2.2, py - ty * 2.2
+        tri = QPainterPath()
+        tri.moveTo(tip[0], tip[1])
+        tri.lineTo(bx + nx * 2.9, by + ny * 2.9)
+        tri.lineTo(bx - nx * 2.9, by - ny * 2.9)
+        tri.closeSubpath()
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+        p.drawPath(tri)
+
     elif name == "moon":
         p.setPen(Qt.NoPen)
         p.setBrush(col)

@@ -845,7 +845,7 @@ class MainWindow(QWidget):
         self._server_refresh_btn = QPushButton()
         self._server_refresh_btn.setObjectName("refreshBtn")
         self._server_refresh_btn.setFixedSize(36, 36)
-        self._server_refresh_btn.setIconSize(QSize(18, 18))
+        self._server_refresh_btn.setIconSize(QSize(19, 19))
         self._server_refresh_btn.setToolTip("Refresh server list (F5)")
         self._server_refresh_btn.setCursor(Qt.PointingHandCursor)
         self._server_refresh_btn.clicked.connect(lambda: self._refresh_server_list(force=True))
@@ -2025,7 +2025,7 @@ class MainWindow(QWidget):
             return
         if hasattr(self, "_server_refresh_btn"):
             self._server_refresh_btn.setIcon(
-                self._make_refresh_icon(18, styles.BTN_TEXT)
+                make_icon("refresh", 19, styles.TEXT_DIM)
             )
         if hasattr(self, "_palette_btn"):
             self._palette_btn.setIcon(make_icon("command", 19, styles.TEXT_DIM))
@@ -2837,48 +2837,6 @@ class MainWindow(QWidget):
         self._set_player(self._player_choice)
         self._refresh_toggle(self._compact_btn, self._compact)
         self._refresh_toggle(self._motion_btn, bool(styles.REDUCED_MOTION))
-
-    @staticmethod
-    def _make_refresh_icon(size: int, color_str: str) -> QIcon:
-        """Draw a professional circular refresh icon (like iOS refresh icon) using QPainter."""
-        # Create pixmap with higher DPI scaling for clarity
-        pix = QPixmap(size * 2, size * 2)
-        pix.fill(Qt.transparent)
-        p = QPainter(pix)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        
-        color = QColor(color_str)
-        pen = QPen(color, 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        p.setPen(pen)
-
-        cx, cy = size, size  # Center at (size, size) since pix is 2x size
-        r = size - 4  # arc radius
-
-        # ─── Upper arc (from right to left, clockwise) ───
-        p.drawArc(int(cx - r), int(cy - r), int(r * 2), int(r * 2), 0 * 16, 180 * 16)
-
-        # ─── Upper arrow head (pointing upper-right) ───
-        arrow_len = 5
-        arrow_x_top = cx + r - 2
-        arrow_y_top = cy - r + 1
-        p.drawLine(int(arrow_x_top - arrow_len), int(arrow_y_top - arrow_len), int(arrow_x_top), int(arrow_y_top))
-        p.drawLine(int(arrow_x_top + arrow_len), int(arrow_y_top - arrow_len), int(arrow_x_top), int(arrow_y_top))
-
-        # ─── Lower arc (from left to right, clockwise) ───
-        p.drawArc(int(cx - r), int(cy - r), int(r * 2), int(r * 2), 180 * 16, 180 * 16)
-
-        # ─── Lower arrow head (pointing lower-left) ───
-        arrow_x_bottom = cx - r + 2
-        arrow_y_bottom = cy + r - 1
-        p.drawLine(int(arrow_x_bottom + arrow_len), int(arrow_y_bottom + arrow_len), int(arrow_x_bottom), int(arrow_y_bottom))
-        p.drawLine(int(arrow_x_bottom - arrow_len), int(arrow_y_bottom + arrow_len), int(arrow_x_bottom), int(arrow_y_bottom))
-
-        p.end()
-        
-        # Scale down to original size for high-quality result
-        scaled = pix.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        return QIcon(scaled)
 
     def closeEvent(self, event):
         self._val_handled = True
