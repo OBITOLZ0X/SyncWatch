@@ -75,7 +75,7 @@ your own copy of this project):
 - **🌍 Self-Configured Server Discovery** — Fetches the server list from your own GitHub repo/branch/path with real WebSocket round-trip latency sorting & live room counts
 - **🎥 VLC & MPV** — Native OSD integration for both players (VLC Lua + MPV overlay) with non-blocking VLC I/O and event-driven MPV updates
 - **💬 Built-in Chat** — Real-time chat with mute, permissions, kick/host-transfer
-- **🎨 Modern UI** — Dark theme, responsive layout, animated spinners, GIF support
+- **🎨 Modern UI** — Dark (default) and light themes with five accent colors (Mono default, plus Emerald, Copper, Rose, Red), responsive equal-width layout, animated spinners, GIF support
 - **🔒 Permissions** — Host can grant/revoke: chat, kick, make-ready, mute
 - **☁️ Self-Hostable** — Run the Python WebSocket server or deploy your own Cloudflare Worker + Durable Object
 - **🪶 Lightweight** — Pure Python + PySide6, <50MB portable builds
@@ -192,8 +192,10 @@ SyncWatch/
 │   └── paths.py          # Cross-platform data dirs
 ├── ui/                   # PySide6 GUI
 │   ├── main_window.py    # Top bar, server list, Room setup + Room invite, categorized Settings
-│   ├── room_window.py    # Synced room + chat
-│   └── styles.py         # Dark theme tokens
+│   ├── room_window.py    # Synced room + chat, header gear for Room Settings
+│   ├── widgets.py        # Local store, toasts, dialogs (invite, palette, Room Settings)
+│   ├── icons.py          # In-code QPainter vector icons
+│   └── styles.py         # Obsidian dark/light themes + five accent variants
 ├── resources/            # VLC/MPV Lua scripts
 ├── server host/          # Standalone sync server (source folder)
 │   ├── server.py         # Multi-room WebSocket server

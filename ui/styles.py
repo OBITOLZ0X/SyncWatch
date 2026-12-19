@@ -1,10 +1,10 @@
 """
 SyncWatch - Obsidian Emerald theme system.
 
-Dark (default) is a near-black neutral palette with an emerald accent and
-optional accent variants (copper / mono / rose).  A light theme is kept for
-backward compatibility.  All legacy palette constants remain importable so
-existing widgets and tests continue to work unchanged.
+Dark (default) is a near-black neutral palette with five accent variants
+(emerald / copper / mono / rose / red); mono is the default accent.  A light
+theme is kept for backward compatibility.  All legacy palette constants remain
+importable so existing widgets and tests continue to work unchanged.
 """
 
 # ── Dark Theme Palette (Obsidian Emerald) ───────────────
@@ -89,11 +89,24 @@ ACCENT_THEMES = {
             'BTN_TEXT': '#FFFFFF',
         },
     },
+    'red': {
+        'label': 'Red',
+        'dark': {
+            'ACCENT': '#F87171', 'ACCENT_HOVER': '#FCA5A5',
+            'BORDER_FOCUS': '#F87171', 'BG_SELECTED': '#2A1416',
+            'BTN_TEXT': '#1B0606',
+        },
+        'light': {
+            'ACCENT': '#DC2626', 'ACCENT_HOVER': '#EF4444',
+            'BORDER_FOCUS': '#DC2626', 'BG_SELECTED': '#FEE2E2',
+            'BTN_TEXT': '#FFFFFF',
+        },
+    },
 }
 
 # ── Active colors (updated by set_theme / set_accent) ────
 _current_theme = 'dark'
-_current_accent = 'emerald'
+_current_accent = 'mono'
 
 BG_DARK      = _DARK['BG_DARK']
 BG_BASE      = _DARK['BG_BASE']
@@ -158,7 +171,7 @@ def _apply_palette():
     global COLOR_READY, COLOR_WRONG_FILE, COLOR_NOT_READY, COLOR_HOST
 
     base = _DARK if _current_theme == 'dark' else _LIGHT
-    variant = ACCENT_THEMES.get(_current_accent, ACCENT_THEMES['emerald'])
+    variant = ACCENT_THEMES.get(_current_accent, ACCENT_THEMES['mono'])
     src = dict(base)
     src.update(variant.get(_current_theme, {}))
 
@@ -199,11 +212,11 @@ def set_theme(name: str):
 
 
 def set_accent(name: str):
-    """Select an accent variant: emerald | copper | mono | rose."""
+    """Select an accent variant: emerald | copper | mono | rose | red."""
     global _current_accent
-    key = (name or 'emerald').strip().lower()
+    key = (name or 'mono').strip().lower()
     if key not in ACCENT_THEMES:
-        key = 'emerald'
+        key = 'mono'
     _current_accent = key
     _apply_palette()
 
@@ -760,9 +773,6 @@ QPushButton#topIconBtn:hover {{
 }}
 QPushButton#topIconBtn:pressed {{
     background-color: {BG_OVERLAY};
-}}
-QPushButton#topIconBtn:focus {{
-    border-color: {ACCENT};
 }}
 QPushButton#topSettingsBtn {{
     background-color: {BG_OVERLAY};

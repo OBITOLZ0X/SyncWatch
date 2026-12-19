@@ -1,5 +1,5 @@
 """
-SyncWatch - Room session window (Obsidian Emerald UI).
+SyncWatch - Room session window (Obsidian UI, selectable accents).
 """
 import html
 import os
@@ -26,9 +26,10 @@ from PySide6.QtGui import (
 )
 
 from . import styles
+from .icons import make_icon
 from .widgets import (
     LocalStore, ToastManager, SyncHealthPanel, InviteDialog,
-    ShortcutsOverlay, fade_in, pulse,
+    ShortcutsOverlay, RoomSettingsDialog, fade_in, pulse,
 )
 from core.paths import get_gif_cache_dir
 
@@ -259,6 +260,7 @@ class RoomWindow(QWidget):
         self.setStyleSheet(styles.get_style())
 
         self._build_ui()
+        self._refresh_icon()
         self._wire_signals()
         self._refresh_ready_btn()
         self._refresh_host_pill()
@@ -322,6 +324,15 @@ class RoomWindow(QWidget):
         self._shortcuts_btn.setFont(QFont("Segoe UI", 12, QFont.Bold))
         self._shortcuts_btn.clicked.connect(self._open_shortcuts)
         head_row.addWidget(self._shortcuts_btn)
+
+        self._settings_btn = QPushButton()
+        self._settings_btn.setObjectName("iconBtn")
+        self._settings_btn.setCursor(Qt.PointingHandCursor)
+        self._settings_btn.setFixedSize(30, 30)
+        self._settings_btn.setIconSize(QSize(16, 16))
+        self._settings_btn.setToolTip("Settings \u2014 theme, player and paths (Ctrl+,)")
+        self._settings_btn.clicked.connect(self._open_settings_dialog)
+        head_row.addWidget(self._settings_btn)
         top_lay.addLayout(head_row)
 
         # Share row: token + password (host always sees; guests only if share_info)
@@ -628,7 +639,26 @@ class RoomWindow(QWidget):
             bind("Ctrl+1", lambda: self._set_right_tab(0)),
             bind("Ctrl+2", lambda: self._set_right_tab(1)),
             bind("Ctrl+Shift+C", self._copy_token),
+            bind("Ctrl+,", self._open_settings_dialog),
         ]
+
+    def _open_settings_dialog(self):
+        """Open the room-side settings dialog (theme, accent, player, paths)."""
+        try:
+            dlg = RoomSettingsDialog(self)
+            self._settings_dialog = dlg
+            dlg.exec()
+            saved = bool(getattr(dlg, "_saved", False))
+            self._refresh_icon()
+            self.refresh_theme()
+            if saved:
+                self._toast("Settings saved.", "success", 1500)
+        except Exception as exc:
+            log.debug("Room settings dialog failed: %s", exc)
+
+    def _refresh_icon(self):
+        if hasattr(self, "_settings_btn"):
+            self._settings_btn.setIcon(make_icon("settings", 16, styles.TEXT_DIM))
 
     def _shortcuts_list(self):
         return [
@@ -637,6 +667,7 @@ class RoomWindow(QWidget):
             ("Ctrl + R", "Toggle Ready"),
             ("Ctrl + 1 / 2", "Switch between Chat and Activity"),
             ("Ctrl + Shift + C", "Copy the room token"),
+            ("Ctrl + ,", "Open Room Settings (theme, player, paths)"),
             ("F1", "Show this keyboard shortcuts sheet"),
             ("Ctrl + K", "Open the command palette (main window)"),
             ("Esc", "Close dialogs and overlays"),
@@ -2399,6 +2430,7 @@ class RoomWindow(QWidget):
             self._update_chat_muted_ui()
         self._position_drop_overlay()
         self._update_telemetry_tooltip()
+        self._refresh_icon()
 
     # ══════════════════════════════════════════════════════
     #  SESSION SUMMARY (local only)

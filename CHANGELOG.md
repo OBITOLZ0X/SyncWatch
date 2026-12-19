@@ -5,6 +5,24 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-12-19
+
+### Added
+- Red accent theme (dark `#F87171`, light `#DC2626`) joining emerald, copper, mono and rose — five accent choices in both the Settings view and the new Room Settings dialog
+- Room Settings dialog opened from a new gear button in the Room window header (or `Ctrl+,`): switch dark/light theme, change accent color (applied live and persisted immediately; Cancel reverts the preview), choose the default player (VLC / MPV), and set or browse VLC/MPV executable paths; player and path changes are saved to the existing INI settings and used for the next room, and are re-synced into the main window when the room closes
+
+### Changed
+- Mono is now the default accent on first launch (existing users keep their saved accent); red added to `ACCENT_THEMES`
+- Main screen columns now split the available width 50/50: the servers side and the Room setup + Room invite side get equal widths at the default, minimum and compact sizes
+- `ui/icons.py` extracted the in-code `QPainter` icons so the main window, room window and Room Settings dialog share them
+
+### Fixed
+- Removed the startup focus ring on the top-bar command palette icon button (`QPushButton#topIconBtn:focus` rule removed)
+- Room Settings Cancel / Escape reverts the live theme and accent preview and leaves player/path settings untouched
+
+### Compatibility
+- UI-only release: all sync/server behavior is preserved; no protocol, Worker, or server changes (`server/server.py` and `server host/server.py` remain byte-identical) and no new server requests are introduced
+
 ## [2.5.0] - 2026-12-19
 
 ### Changed

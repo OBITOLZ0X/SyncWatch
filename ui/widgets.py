@@ -25,9 +25,11 @@ from PySide6.QtWidgets import (
     QWidget, QFrame, QLabel, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit,
     QListWidget, QListWidgetItem, QGraphicsOpacityEffect,
     QGraphicsDropShadowEffect, QDialog, QSizePolicy, QApplication, QGridLayout,
+    QFileDialog,
 )
 
 from . import styles
+from .icons import make_icon, make_swatch_icon
 from core.paths import get_settings_path
 
 
@@ -145,8 +147,8 @@ class LocalStore:
 
     # ── preferences ──
     def accent(self) -> str:
-        val = str(self._s.value("accent", styles.current_accent()) or "emerald").lower()
-        return val if val in styles.ACCENT_THEMES else "emerald"
+        val = str(self._s.value("accent", "mono") or "mono").lower()
+        return val if val in styles.ACCENT_THEMES else "mono"
 
     def set_accent(self, name: str):
         self._s.setValue("accent", name)
@@ -1746,6 +1748,293 @@ class SessionSummaryDialog(QDialog):
             self.accept()
         else:
             super().keyPressEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        par = self.parentWidget()
+        if par is not None and par.isVisible():
+            geo = par.geometry()
+            self.move(
+                geo.x() + (geo.width() - self.width()) // 2,
+                geo.y() + (geo.height() - self.height()) // 2,
+            )
+
+
+# ══════════════════════════════════════════════════════════
+#  Room-side settings dialog (theme, accent, player, paths)
+# ══════════════════════════════════════════════════════════
+
+class RoomSettingsDialog(QDialog):
+    """Change appearance, active player and player paths from inside a room.
+
+    Theme and accent apply instantly (and are persisted). Player choice and
+    executable paths are stored in the existing INI settings and take effect
+    the next time a room is opened.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._store = LocalStore()
+        self._qsettings = QSettings(get_settings_path(), QSettings.IniFormat)
+        self.setWindowTitle("Room Settings")
+        self.setModal(True)
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setStyleSheet(styles.get_style())
+
+        player = str(self._qsettings.value("player", "vlc") or "vlc").lower()
+        self._player_choice = player if player in ("vlc", "mpv") else "vlc"
+        self._orig_theme = styles.current_theme()
+        self._orig_accent = styles.current_accent()
+        self._saved = False
+        self._build()
+        self._refresh_controls()
+        self.adjustSize()
+
+    @staticmethod
+    def _set_obj(widget, name: str):
+        if widget.objectName() == name:
+            return
+        widget.setObjectName(name)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+    # ── UI ──
+    def _build(self):
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        card = QFrame()
+        card.setObjectName("dialogCard")
+        outer.addWidget(card)
+
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(24, 20, 24, 18)
+        lay.setSpacing(10)
+
+        title = QLabel("Room Settings")
+        title.setObjectName("pageTitle")
+        lay.addWidget(title)
+        sub = QLabel(
+            "Theme and accent apply instantly to this room. Player choice and "
+            "paths are saved for the next room you open."
+        )
+        sub.setObjectName("pageSubtitle")
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+        lay.addSpacing(4)
+
+        # ── Appearance ──
+        sec_app = QLabel("APPEARANCE")
+        sec_app.setObjectName("tinyLabel")
+        lay.addWidget(sec_app)
+
+        theme_lbl = QLabel("THEME")
+        theme_lbl.setObjectName("fieldLabel")
+        lay.addWidget(theme_lbl)
+        theme_row = QHBoxLayout()
+        theme_row.setSpacing(8)
+        self._dark_btn = QPushButton("  Dark Mode")
+        self._dark_btn.setCursor(Qt.PointingHandCursor)
+        self._dark_btn.setMinimumHeight(34)
+        self._dark_btn.setIconSize(QSize(15, 15))
+        self._dark_btn.clicked.connect(lambda: self._apply_theme("dark"))
+        theme_row.addWidget(self._dark_btn)
+        self._light_btn = QPushButton("  Light Mode")
+        self._light_btn.setCursor(Qt.PointingHandCursor)
+        self._light_btn.setMinimumHeight(34)
+        self._light_btn.setIconSize(QSize(15, 15))
+        self._light_btn.clicked.connect(lambda: self._apply_theme("light"))
+        theme_row.addWidget(self._light_btn)
+        theme_row.addStretch(1)
+        lay.addLayout(theme_row)
+        lay.addSpacing(4)
+
+        accent_lbl = QLabel("ACCENT COLOR")
+        accent_lbl.setObjectName("fieldLabel")
+        lay.addWidget(accent_lbl)
+        accent_row = QHBoxLayout()
+        accent_row.setSpacing(6)
+        self._accent_btns = {}
+        for key, info in styles.ACCENT_THEMES.items():
+            btn = QPushButton("  " + info.get("label", key.title()))
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setMinimumHeight(32)
+            btn.setIconSize(QSize(13, 13))
+            btn.clicked.connect(lambda _=False, n=key: self._apply_accent(n))
+            accent_row.addWidget(btn)
+            self._accent_btns[key] = btn
+        accent_row.addStretch(1)
+        lay.addLayout(accent_row)
+        lay.addSpacing(6)
+
+        sep = QFrame()
+        sep.setObjectName("separator")
+        sep.setFixedHeight(1)
+        lay.addWidget(sep)
+        lay.addSpacing(2)
+
+        # ── Player & paths ──
+        sec_player = QLabel("PLAYER & PATHS")
+        sec_player.setObjectName("tinyLabel")
+        lay.addWidget(sec_player)
+
+        player_lbl = QLabel("DEFAULT PLAYER")
+        player_lbl.setObjectName("fieldLabel")
+        lay.addWidget(player_lbl)
+        player_row = QHBoxLayout()
+        player_row.setSpacing(8)
+        self._vlc_btn = QPushButton("  VLC")
+        self._vlc_btn.setCursor(Qt.PointingHandCursor)
+        self._vlc_btn.setMinimumHeight(34)
+        self._vlc_btn.setIconSize(QSize(15, 15))
+        self._vlc_btn.clicked.connect(lambda: self._set_player("vlc"))
+        player_row.addWidget(self._vlc_btn)
+        self._mpv_btn = QPushButton("  MPV")
+        self._mpv_btn.setCursor(Qt.PointingHandCursor)
+        self._mpv_btn.setMinimumHeight(34)
+        self._mpv_btn.setIconSize(QSize(15, 15))
+        self._mpv_btn.clicked.connect(lambda: self._set_player("mpv"))
+        player_row.addWidget(self._mpv_btn)
+        player_row.addStretch(1)
+        lay.addLayout(player_row)
+        lay.addSpacing(2)
+
+        vlc_lbl = QLabel("VLC PATH")
+        vlc_lbl.setObjectName("fieldLabel")
+        lay.addWidget(vlc_lbl)
+        vlc_row = QHBoxLayout()
+        vlc_row.setSpacing(8)
+        self.vlc_edit = QLineEdit(str(self._qsettings.value("vlc_path", "") or ""))
+        self.vlc_edit.setPlaceholderText("Auto-detected or browse manually")
+        vlc_row.addWidget(self.vlc_edit, stretch=1)
+        self._vlc_browse = QPushButton("  Browse")
+        self._vlc_browse.setObjectName("plainBtn")
+        self._vlc_browse.setCursor(Qt.PointingHandCursor)
+        self._vlc_browse.setFixedHeight(36)
+        self._vlc_browse.setIconSize(QSize(15, 15))
+        self._vlc_browse.clicked.connect(lambda: self._browse(self.vlc_edit, "Select VLC Executable"))
+        vlc_row.addWidget(self._vlc_browse)
+        lay.addLayout(vlc_row)
+        lay.addSpacing(2)
+
+        mpv_lbl = QLabel("MPV PATH")
+        mpv_lbl.setObjectName("fieldLabel")
+        lay.addWidget(mpv_lbl)
+        mpv_row = QHBoxLayout()
+        mpv_row.setSpacing(8)
+        self.mpv_edit = QLineEdit(str(self._qsettings.value("mpv_path", "") or ""))
+        self.mpv_edit.setPlaceholderText("Auto-detected or browse manually")
+        mpv_row.addWidget(self.mpv_edit, stretch=1)
+        self._mpv_browse = QPushButton("  Browse")
+        self._mpv_browse.setObjectName("plainBtn")
+        self._mpv_browse.setCursor(Qt.PointingHandCursor)
+        self._mpv_browse.setFixedHeight(36)
+        self._mpv_browse.setIconSize(QSize(15, 15))
+        self._mpv_browse.clicked.connect(lambda: self._browse(self.mpv_edit, "Select MPV Executable"))
+        mpv_row.addWidget(self._mpv_browse)
+        lay.addLayout(mpv_row)
+        lay.addSpacing(8)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        hint = QLabel("Preferences are stored on this device only.")
+        hint.setObjectName("infoLabel")
+        hint.setWordWrap(True)
+        footer.addWidget(hint, stretch=1)
+        cancel = QPushButton("Cancel")
+        cancel.setObjectName("plainBtn")
+        cancel.setCursor(Qt.PointingHandCursor)
+        cancel.setFixedHeight(38)
+        cancel.clicked.connect(self.reject)
+        footer.addWidget(cancel)
+        self._save_btn = QPushButton("Save Settings")
+        self._save_btn.setObjectName("accentBtn")
+        self._save_btn.setCursor(Qt.PointingHandCursor)
+        self._save_btn.setFixedHeight(38)
+        self._save_btn.setFont(QFont("Segoe UI", 11, QFont.Bold))
+        self._save_btn.clicked.connect(self._save)
+        footer.addWidget(self._save_btn)
+        lay.addLayout(footer)
+
+        self.setFixedWidth(540)
+
+    # ── Actions ──
+    def _apply_theme(self, name: str):
+        styles.set_theme(name)
+        self._qsettings.setValue("theme", name)
+        self._qsettings.sync()
+        self._restyle()
+
+    def _apply_accent(self, name: str):
+        styles.set_accent(name)
+        self._store.set_accent(name)
+        self._restyle()
+
+    def _set_player(self, choice: str):
+        self._player_choice = "mpv" if choice == "mpv" else "vlc"
+        self._refresh_controls()
+
+    def _browse(self, field: QLineEdit, title: str):
+        path, _ = QFileDialog.getOpenFileName(
+            self, title, "", "Executables (*.exe);;All Files (*)",
+        )
+        if path:
+            field.setText(path)
+
+    def _restyle(self):
+        self.setStyleSheet(styles.get_style())
+        self._refresh_controls()
+        parent = self.parent()
+        if parent is not None and hasattr(parent, "refresh_theme"):
+            try:
+                parent.refresh_theme()
+            except RuntimeError:
+                pass
+
+    def _refresh_controls(self):
+        theme = styles.current_theme()
+        accent = styles.current_accent()
+        self._set_obj(self._dark_btn, "accentBtn" if theme == "dark" else "plainBtn")
+        self._set_obj(self._light_btn, "accentBtn" if theme != "dark" else "plainBtn")
+        for btn, icon_name in ((self._dark_btn, "moon"), (self._light_btn, "sun")):
+            col = styles.BTN_TEXT if btn.objectName() == "accentBtn" else styles.TEXT
+            btn.setIcon(make_icon(icon_name, 15, col))
+        for key, btn in self._accent_btns.items():
+            self._set_obj(btn, "accentBtn" if key == accent else "plainBtn")
+            hex_c = styles.ACCENT_THEMES.get(key, {}).get(theme, {}).get("ACCENT", styles.ACCENT)
+            btn.setIcon(make_swatch_icon(hex_c, 13))
+        self._set_obj(self._vlc_btn, "accentBtn" if self._player_choice == "vlc" else "plainBtn")
+        self._set_obj(self._mpv_btn, "accentBtn" if self._player_choice == "mpv" else "plainBtn")
+        for btn in (self._vlc_btn, self._mpv_btn):
+            col = styles.BTN_TEXT if btn.objectName() == "accentBtn" else styles.TEXT
+            btn.setIcon(make_icon("player", 15, col))
+        for btn in (self._vlc_browse, self._mpv_browse):
+            btn.setIcon(make_icon("folder", 15, styles.TEXT_DIM))
+
+    def _save(self):
+        s = self._qsettings
+        s.setValue("player", self._player_choice)
+        s.setValue("vlc_path", self.vlc_edit.text().strip())
+        s.setValue("mpv_path", self.mpv_edit.text().strip())
+        s.sync()
+        self._saved = True
+        self.accept()
+
+    def reject(self):
+        """Cancel: revert the live theme/accent preview and close."""
+        changed = False
+        if styles.current_theme() != self._orig_theme:
+            styles.set_theme(self._orig_theme)
+            self._qsettings.setValue("theme", self._orig_theme)
+            self._qsettings.sync()
+            changed = True
+        if styles.current_accent() != self._orig_accent:
+            styles.set_accent(self._orig_accent)
+            self._store.set_accent(self._orig_accent)
+            changed = True
+        if changed:
+            self._restyle()
+        super().reject()
 
     def showEvent(self, event):
         super().showEvent(event)

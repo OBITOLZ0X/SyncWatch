@@ -1,5 +1,5 @@
 """
-SyncWatch - Main window (Obsidian Emerald UI).
+SyncWatch - Main window (Obsidian UI, mono accent default).
 
 Single-screen layout: top bar with brand, Best Server banner and icon actions;
 left column with server discovery; right column with Room setup + Room invite
@@ -8,7 +8,6 @@ to a categorized Settings view (Appearance & UI, Player & Paths, GitHub
 Servers). All existing sync/server behaviour is preserved.
 """
 import logging
-import math
 import os
 from threading import Thread
 
@@ -20,14 +19,13 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import (
     Qt, QTimer, QSettings, Signal, QPropertyAnimation, QEasingCurve, QSize,
-    QRectF, QPointF,
 )
 from PySide6.QtGui import (
     QFont, QPainter, QPen, QColor, QIcon, QPixmap, QKeySequence, QShortcut,
-    QPainterPath, QPolygonF,
 )
 
 from . import styles
+from .icons import make_icon, make_swatch_icon
 from .room_window import RoomWindow
 from .widgets import (
     LocalStore, ToastManager, SparklineWidget, ElidedLabel, attach_hover_lift,
@@ -545,152 +543,6 @@ class ServerCard(QFrame):
         super().mouseReleaseEvent(event)
 
 
-# ── Modern vector-style icons (drawn locally with QPainter, no assets) ──
-
-def make_swatch_icon(color_str: str, size: int = 14) -> QIcon:
-    """Small filled color dot used by accent buttons."""
-    scale = 3
-    px = max(8, int(size) * scale)
-    pix = QPixmap(px, px)
-    pix.fill(Qt.transparent)
-    p = QPainter(pix)
-    p.setRenderHint(QPainter.Antialiasing, True)
-    p.setPen(QPen(QColor(255, 255, 255, 60), max(1.0, px * 0.04)))
-    p.setBrush(QColor(color_str))
-    m = px * 0.1
-    p.drawEllipse(QRectF(m, m, px - 2 * m, px - 2 * m))
-    p.end()
-    return QIcon(pix)
-
-
-def make_icon(name: str, size: int = 19, color_str: str = "#FFFFFF") -> QIcon:
-    """Draw a crisp line icon on a 24x24 grid and return it as a QIcon."""
-    scale = 3
-    px = max(8, int(size) * scale)
-    pix = QPixmap(px, px)
-    pix.fill(Qt.transparent)
-    p = QPainter(pix)
-    p.setRenderHint(QPainter.Antialiasing, True)
-    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-    col = QColor(color_str)
-    p.scale(px / 24.0, px / 24.0)
-    pen = QPen(col, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-    p.setPen(pen)
-    p.setBrush(Qt.NoBrush)
-
-    if name == "command":
-        # Three sliders with knobs
-        for y, kx in ((7.0, 15.0), (12.0, 8.5), (17.0, 13.5)):
-            if kx - 3.3 > 4.0:
-                p.drawLine(QPointF(4.0, y), QPointF(kx - 3.3, y))
-            if kx + 3.3 < 20.0:
-                p.drawLine(QPointF(kx + 3.3, y), QPointF(20.0, y))
-            p.setPen(Qt.NoPen)
-            p.setBrush(col)
-            p.drawEllipse(QPointF(kx, y), 2.5, 2.5)
-            p.setPen(pen)
-            p.setBrush(Qt.NoBrush)
-
-    elif name == "keyboard":
-        p.drawRoundedRect(QRectF(2.8, 5.8, 18.4, 12.4), 3.0, 3.0)
-        key_xs = (6.6, 9.6, 12.6, 15.6, 18.2)
-        for y in (9.2, 11.7):
-            for x in key_xs:
-                p.drawLine(QPointF(x - 0.05, y), QPointF(x + 0.05, y))
-        p.drawLine(QPointF(6.4, 14.5), QPointF(6.5, 14.5))
-        p.drawLine(QPointF(9.2, 14.5), QPointF(14.8, 14.5))
-        p.drawLine(QPointF(17.5, 14.5), QPointF(17.6, 14.5))
-
-    elif name == "settings":
-        for i in range(8):
-            ang = math.radians(i * 45.0)
-            ca, sa = math.cos(ang), math.sin(ang)
-            p.drawLine(
-                QPointF(12.0 + ca * 6.1, 12.0 + sa * 6.1),
-                QPointF(12.0 + ca * 8.7, 12.0 + sa * 8.7),
-            )
-        p.drawEllipse(QPointF(12.0, 12.0), 5.3, 5.3)
-        p.setPen(Qt.NoPen)
-        p.setBrush(col)
-        p.drawEllipse(QPointF(12.0, 12.0), 1.9, 1.9)
-
-    elif name == "appearance":
-        # Half-filled circle (theme / appearance)
-        path = QPainterPath()
-        path.moveTo(12.0, 4.4)
-        path.arcTo(QRectF(4.4, 4.4, 15.2, 15.2), 90.0, 180.0)
-        path.closeSubpath()
-        p.setPen(Qt.NoPen)
-        p.setBrush(col)
-        p.drawPath(path)
-        p.setPen(pen)
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(QPointF(12.0, 12.0), 7.6, 7.6)
-
-    elif name == "player":
-        p.drawRoundedRect(QRectF(2.6, 4.8, 18.8, 14.4), 3.4, 3.4)
-        tri = QPainterPath()
-        tri.moveTo(10.0, 8.6)
-        tri.lineTo(16.4, 12.0)
-        tri.lineTo(10.0, 15.4)
-        tri.closeSubpath()
-        p.setPen(Qt.NoPen)
-        p.setBrush(col)
-        p.drawPath(tri)
-
-    elif name == "server":
-        # Globe
-        p.drawEllipse(QPointF(12.0, 12.0), 7.8, 7.8)
-        p.drawEllipse(QPointF(12.0, 12.0), 3.5, 7.8)
-        p.drawLine(QPointF(4.2, 12.0), QPointF(19.8, 12.0))
-
-    elif name == "folder":
-        path = QPainterPath()
-        path.moveTo(3.0, 8.0)
-        path.quadTo(3.0, 6.2, 4.8, 6.2)
-        path.lineTo(9.2, 6.2)
-        path.lineTo(11.2, 8.4)
-        path.lineTo(19.2, 8.4)
-        path.quadTo(21.0, 8.4, 21.0, 10.2)
-        path.lineTo(21.0, 17.0)
-        path.quadTo(21.0, 18.8, 19.2, 18.8)
-        path.lineTo(4.8, 18.8)
-        path.quadTo(3.0, 18.8, 3.0, 17.0)
-        path.closeSubpath()
-        p.drawPath(path)
-
-    elif name == "back":
-        p.drawLine(QPointF(19.0, 12.0), QPointF(5.4, 12.0))
-        p.drawPolyline(QPolygonF([
-            QPointF(11.4, 6.0), QPointF(5.4, 12.0), QPointF(11.4, 18.0),
-        ]))
-
-    elif name == "sun":
-        p.drawEllipse(QPointF(12.0, 12.0), 3.4, 3.4)
-        for i in range(8):
-            ang = math.radians(i * 45.0)
-            ca, sa = math.cos(ang), math.sin(ang)
-            p.drawLine(
-                QPointF(12.0 + ca * 6.1, 12.0 + sa * 6.1),
-                QPointF(12.0 + ca * 8.6, 12.0 + sa * 8.6),
-            )
-
-    elif name == "moon":
-        p.setPen(Qt.NoPen)
-        p.setBrush(col)
-        p.drawEllipse(QPointF(11.2, 12.0), 7.4, 7.4)
-        p.setCompositionMode(QPainter.CompositionMode_Clear)
-        p.setBrush(QColor(0, 0, 0))
-        p.drawEllipse(QPointF(15.8, 9.0), 6.4, 6.4)
-        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-
-    else:
-        p.drawEllipse(QPointF(12.0, 12.0), 6.0, 6.0)
-
-    p.end()
-    return QIcon(pix)
-
-
 class MainWindow(QWidget):
     """Start screen — Host (on servers), Join, or configure Settings."""
 
@@ -954,8 +806,12 @@ class MainWindow(QWidget):
         outer.setSpacing(16)
 
         # ── Left column: server discovery ──
+        # Both columns use Ignored horizontal policy with equal stretch so the
+        # server side and the room setup/join side always get identical widths
+        # (the layout otherwise biases by each column's sizeHint).
         left_wrap = QWidget()
         left_wrap.setObjectName("pagePane")
+        left_wrap.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         left_col = QVBoxLayout(left_wrap)
         left_col.setContentsMargins(0, 0, 0, 0)
         left_col.setSpacing(10)
@@ -1058,7 +914,8 @@ class MainWindow(QWidget):
         # ── Right column: Room setup + Room invite (scrolls on short windows) ──
         self._host_form_wrap = QWidget()
         self._host_form_wrap.setObjectName("hostForm")
-        self._host_form_wrap.setFixedWidth(330 if self._compact else 372)
+        self._host_form_wrap.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self._host_form_wrap.setMinimumWidth(300)
         wrap_lay = QVBoxLayout(self._host_form_wrap)
         wrap_lay.setContentsMargins(0, 0, 0, 0)
         wrap_lay.setSpacing(0)
@@ -1076,7 +933,7 @@ class MainWindow(QWidget):
         right_content = QWidget()
         right_content.setObjectName("pagePane")
         form_col = QVBoxLayout(right_content)
-        form_col.setContentsMargins(0, 0, 3, 0)
+        form_col.setContentsMargins(0, 0, 0, 0)
         form_col.setSpacing(10)
         self._server_card = self._build_room_setup_card()
         self._invite_card = self._build_room_invite_card()
@@ -1086,7 +943,7 @@ class MainWindow(QWidget):
 
         self._right_scroll.setWidget(right_content)
         wrap_lay.addWidget(self._right_scroll)
-        outer.addWidget(self._host_form_wrap)
+        outer.addWidget(self._host_form_wrap, stretch=1)
         return p
 
     def _build_room_setup_card(self) -> QFrame:
@@ -2247,7 +2104,6 @@ class MainWindow(QWidget):
         self.setStyleSheet(styles.get_style())
         if hasattr(self, "_top_bar"):
             self._top_bar.setFixedHeight(56 if self._compact else 60)
-        self._host_form_wrap.setFixedWidth(330 if self._compact else 372)
         if hasattr(self, "_settings_nav"):
             self._settings_nav.setFixedWidth(184 if self._compact else 220)
         self._refresh_toggle(self._compact_btn, self._compact)
@@ -2880,6 +2736,8 @@ class MainWindow(QWidget):
         Main appears with 0 opacity and fades in (200ms) while Room fades out (200ms).
         No delay — both start simultaneously so Room doesn't flash "under" Main.
         """
+        # Pick up any theme / accent / player changes made from the room settings dialog
+        self._sync_room_side_prefs()
         # Prepare main window state immediately
         self._val_handled = True
         self._disconnect_val_signals()
@@ -2931,11 +2789,46 @@ class MainWindow(QWidget):
     def _on_room_closed(self):
         """Room window fully closed — refresh the server list and show summary."""
         self._room_window = None
+        self._sync_room_side_prefs()
         # _on_room_about_to_close already showed Main and faded in
         # Now refresh servers (with a slight delay so fade-in finishes)
         QTimer.singleShot(50, lambda: self._refresh_server_list(force=True))
         if self._last_summary:
             QTimer.singleShot(320, self._show_session_summary)
+
+    def _sync_room_side_prefs(self):
+        """Pick up theme / accent / player changes made in the room settings dialog."""
+        try:
+            self._qsettings.sync()
+            store = LocalStore()
+            theme = str(self._qsettings.value("theme", styles.current_theme()) or "dark")
+            if theme not in ("dark", "light"):
+                theme = "dark"
+            styles.set_theme(theme)
+            styles.set_accent(store.accent())
+            styles.set_reduced_motion(store.reduced_motion())
+            self._compact = store.compact_mode()
+        except Exception:
+            pass
+        self.setProperty("compact", bool(self._compact))
+        self.setStyleSheet(styles.get_style())
+        if hasattr(self, "_top_bar"):
+            self._top_bar.setFixedHeight(56 if self._compact else 60)
+        if hasattr(self, "_settings_nav"):
+            self._settings_nav.setFixedWidth(184 if self._compact else 220)
+        self._set_obj_name(self.s_theme_dark, "accentBtn" if styles.current_theme() == "dark" else "")
+        self._set_obj_name(self.s_theme_light, "accentBtn" if styles.current_theme() != "dark" else "")
+        self._refresh_accent_buttons()
+        self._refresh_icon()
+        self._refresh_all_cards_theme()
+        self._update_best_widgets(self._all_servers)
+
+        self.s_vlc.setText(str(self._qsettings.value("vlc_path", "") or ""))
+        self.s_mpv.setText(str(self._qsettings.value("mpv_path", "") or ""))
+        self._player_choice = str(self._qsettings.value("player", "vlc") or "vlc")
+        self._set_player(self._player_choice)
+        self._refresh_toggle(self._compact_btn, self._compact)
+        self._refresh_toggle(self._motion_btn, bool(styles.REDUCED_MOTION))
 
     @staticmethod
     def _make_refresh_icon(size: int, color_str: str) -> QIcon:
