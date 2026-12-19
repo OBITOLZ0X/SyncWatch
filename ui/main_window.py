@@ -26,7 +26,7 @@ from PySide6.QtGui import (
 
 from . import styles
 from .icons import make_app_icon_pixmap, make_icon, make_swatch_icon
-from .win_utils import hide_from_taskbar
+from .win_utils import clear_title_bar_icon
 from .room_window import RoomWindow
 from .widgets import (
     LocalStore, ToastManager, SparklineWidget, ElidedLabel, attach_hover_lift,
@@ -552,10 +552,9 @@ class MainWindow(QWidget):
 
     def __init__(self):
         super().__init__()
-        # Tool window: keeps SyncWatch out of the taskbar and removes the
-        # title-bar icon while keeping the native frame (drag / close).
-        self.setWindowFlag(Qt.Tool, True)
-        self.setWindowTitle("SyncWatch")
+        # Blank title (a single space so Windows does not fall back to the
+        # executable name); the app branding lives inside the window.
+        self.setWindowTitle(" ")
         self.setMinimumSize(900, 620)
         self.resize(1140, 760)
 
@@ -607,7 +606,7 @@ class MainWindow(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        QTimer.singleShot(0, lambda: hide_from_taskbar(self))
+        QTimer.singleShot(0, lambda: clear_title_bar_icon(self))
 
     # ──────────────────────────────────────────────────────
     #  UI

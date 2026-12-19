@@ -32,7 +32,7 @@ from .widgets import (
     ShortcutsOverlay, RoomSettingsDialog, fade_in, pulse,
 )
 from core.paths import get_gif_cache_dir
-from .win_utils import hide_from_taskbar
+from .win_utils import clear_title_bar_icon
 
 log = logging.getLogger(__name__)
 
@@ -164,8 +164,6 @@ class RoomWindow(QWidget):
         features_enabled: bool = False,
     ):
         super().__init__()
-        # Tool window: keep the room window out of the taskbar too.
-        self.setWindowFlag(Qt.Tool, True)
         self._client = client
         self._vlc = vlc
         self._is_host = is_host
@@ -257,7 +255,7 @@ class RoomWindow(QWidget):
         self._file_label_timer.setInterval(500)
         self._file_label_timer.timeout.connect(self._refresh_file_label)
 
-        self.setWindowTitle(f"SyncWatch \u2014 {self._room_name}")
+        self.setWindowTitle(" ")
         self.setMinimumSize(620, 500)
         self.resize(1100, 720)
         self.setStyleSheet(styles.get_style())
@@ -275,7 +273,7 @@ class RoomWindow(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        QTimer.singleShot(0, lambda: hide_from_taskbar(self))
+        QTimer.singleShot(0, lambda: clear_title_bar_icon(self))
 
     # ══════════════════════════════════════════════════════
     #  UI
@@ -1280,7 +1278,7 @@ class RoomWindow(QWidget):
             u.get("is_ready") for u in self._users.values()
         )
 
-        self.setWindowTitle(f"SyncWatch \u2014 {self._room_name}")
+        self.setWindowTitle(" ")
         self._room_lbl.setText(self._room_name)
         self._refresh_host_pill()
         self._refresh_user_list()

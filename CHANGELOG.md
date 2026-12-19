@@ -5,6 +5,15 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.5] - 2026-12-19
+
+### Fixed
+- Restored the normal native window frame with working minimize, maximize, and close buttons, and restored the regular Windows taskbar button for both the main and room windows (reverted the `Qt.Tool` / `ITaskbarList::DeleteTab` approach from 2.6.4)
+- Hid the icon and title text in the native Windows title bar only; the in-app brand block in the main window keeps its icon, `SyncWatch` title, and `WATCH TOGETHER` tagline
+
+### Compatibility
+- Assets/UI-only release: no protocol, Worker, or server code changes (`server/server.py` and `server host/server.py` remain byte-identical) and no new server requests are introduced
+
 ## [2.6.4] - 2026-12-19
 
 ### Changed
