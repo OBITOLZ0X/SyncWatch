@@ -309,6 +309,17 @@ QPushButton#ghostBtn:hover {{
     color: {TEXT};
     border-color: {BORDER};
 }}
+QPushButton#linkBtn {{
+    background-color: transparent;
+    color: {TEXT_DIM};
+    border: none;
+    padding: 0px 6px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+QPushButton#linkBtn:hover {{
+    color: {ACCENT};
+}}
 
 QPushButton#greenBtn {{
     background-color: {GREEN};
@@ -737,6 +748,49 @@ QFrame#topBar {{
     background-color: {BG_SURFACE};
     border-bottom: 1px solid {BORDER};
 }}
+QPushButton#topIconBtn {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 0px;
+}}
+QPushButton#topIconBtn:hover {{
+    background-color: {BG_HOVER};
+    border-color: {BORDER};
+}}
+QPushButton#topIconBtn:pressed {{
+    background-color: {BG_OVERLAY};
+}}
+QPushButton#topIconBtn:focus {{
+    border-color: {ACCENT};
+}}
+QPushButton#topSettingsBtn {{
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+    padding: 0px 14px;
+    color: {TEXT_DIM};
+    font-size: 12px;
+    font-weight: 700;
+}}
+QPushButton#topSettingsBtn:hover {{
+    background-color: {BG_HOVER};
+    border-color: {_rgba(ACCENT, 0.55)};
+    color: {TEXT};
+}}
+QPushButton#topSettingsBtnActive {{
+    background-color: {accent_soft};
+    border: 1px solid {_rgba(ACCENT, 0.42)};
+    border-radius: 10px;
+    padding: 0px 14px;
+    color: {ACCENT};
+    font-size: 12px;
+    font-weight: 800;
+}}
+QPushButton#topSettingsBtnActive:hover {{
+    background-color: {accent_soft2};
+    border-color: {ACCENT};
+}}
 QFrame#bottomBar {{
     background-color: {BG_SURFACE};
     border-top: 1px solid {BORDER};
@@ -833,6 +887,90 @@ QFrame#inviteQrBox {{
 }}
 QFrame#card QFrame#card, QFrame#card QFrame#miniCard {{
     background-color: {BG_OVERLAY};
+}}
+QFrame#roomCard {{
+    background-color: {BG_SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 16px;
+    padding: 0px;
+}}
+QFrame#roomCard QFrame#miniCard {{
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+    padding: 0px;
+}}
+QFrame#settingsCard {{
+    background-color: {BG_SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 16px;
+    padding: 0px;
+}}
+QFrame#settingsCard QFrame#miniCard {{
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+    padding: 0px;
+}}
+QFrame#settingsNav {{
+    background-color: {BG_SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 16px;
+    padding: 0px;
+}}
+QPushButton#settingsNavBtn {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 0px 12px;
+    color: {TEXT_DIM};
+    text-align: left;
+    font-size: 13px;
+    font-weight: 600;
+}}
+QPushButton#settingsNavBtn:hover {{
+    background-color: {BG_OVERLAY};
+    color: {TEXT};
+    border-color: {BORDER};
+}}
+QPushButton#settingsNavBtnActive {{
+    background-color: {accent_soft};
+    border: 1px solid {_rgba(ACCENT, 0.35)};
+    border-radius: 10px;
+    padding: 0px 12px;
+    color: {ACCENT};
+    text-align: left;
+    font-size: 13px;
+    font-weight: 800;
+}}
+QPushButton#settingsNavBtnActive:hover {{
+    background-color: {accent_soft2};
+}}
+QPushButton#tokenChipBtn {{
+    background-color: {BG_OVERLAY};
+    border: 1px solid {BORDER};
+    border-radius: 8px;
+    padding: 2px 10px;
+    color: {TEXT_DIM};
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    font-family: 'Cascadia Mono', 'Consolas', monospace;
+}}
+QPushButton#tokenChipBtn:hover {{
+    background-color: {BG_HOVER};
+    border-color: {ACCENT};
+    color: {TEXT};
+}}
+QWidget#hostForm QLineEdit, QWidget#hostForm QSpinBox {{
+    padding: 6px 10px;
+}}
+QWidget#pagePane, QWidget#recentTokensBox {{
+    background: transparent;
+}}
+QLabel#inviteTip {{
+    font-size: 11px;
+    color: {TEXT_DIM};
 }}
 
 /* ── Splitter ── */
@@ -1082,6 +1220,28 @@ QWidget[compact="true"] QFrame#serverCard {{
 }}
 QWidget[compact="true"] QListWidget::item {{
     padding: 3px 6px;
+}}
+QWidget[compact="true"] QPushButton#topIconBtn {{
+    padding: 0px;
+}}
+QWidget[compact="true"] QPushButton#topSettingsBtn,
+QWidget[compact="true"] QPushButton#topSettingsBtnActive {{
+    padding: 0px 12px;
+}}
+QWidget[compact="true"] QPushButton#settingsNavBtn,
+QWidget[compact="true"] QPushButton#settingsNavBtnActive {{
+    padding: 0px 10px;
+}}
+QWidget[compact="true"] QPushButton#tokenChipBtn {{
+    padding: 2px 8px;
+    font-size: 10px;
+}}
+QWidget[compact="true"] QPushButton#refreshBtn {{
+    padding: 0px;
+}}
+QWidget[compact="true"] QPushButton#starBtn,
+QWidget[compact="true"] QPushButton#starBtnActive {{
+    padding: 2px;
 }}
 """
 

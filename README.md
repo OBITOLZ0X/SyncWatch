@@ -95,7 +95,8 @@ configuration. The official list is stored in this repository's
 **For viewers:** do nothing — the official servers are available immediately.
 If you ever see no servers, press refresh to reload the official list.
 
-**For self-hosters:** open **Settings → SERVER LIST SOURCE** and enter:
+**For self-hosters:** open **Settings → GitHub Servers** (the gear button in the
+top bar) and enter:
 
 - **GitHub repository** — `owner/repo` (your own repository or fork)
 - **Branch** — e.g. `main`
@@ -190,7 +191,7 @@ SyncWatch/
 │   ├── mpv_controller.py # MPV IPC bridge
 │   └── paths.py          # Cross-platform data dirs
 ├── ui/                   # PySide6 GUI
-│   ├── main_window.py    # Host/Join/Settings tabs
+│   ├── main_window.py    # Top bar, server list, Room setup + Room invite, categorized Settings
 │   ├── room_window.py    # Synced room + chat
 │   └── styles.py         # Dark theme tokens
 ├── resources/            # VLC/MPV Lua scripts

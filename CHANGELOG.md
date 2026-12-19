@@ -5,6 +5,22 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-12-19
+
+### Changed
+- Main window redesigned into a single screen: Host (Room setup) and Join (Room invite) now sit together in the right column, with server discovery on the left and a persistent top bar (brand, Best Server banner, palette, shortcuts and Settings buttons), so hosting and joining no longer require switching pages
+- Best Server banner moved into the top bar and kept visible in every state (shows `Scanning…` / `No live servers right now` when no server is available); the old sidebar Best Server card is removed
+- Settings is now a dedicated categorized view opened from the top-bar gear button (or `Ctrl+,` / `Ctrl+3`): Appearance & UI (theme, accent, compact mode, reduced motion, shortcuts), Player & Paths (VLC / MPV selection and executable paths), and GitHub Servers (official list or your own repo/branch/path), each page showing only its relevant settings with a single Save Settings button that returns to the main screen
+- Room setup and Room invite cards live in a scrollable right column sized to fit both cards without scrolling at the default window size and scroll cleanly on smaller windows or when recent invites are shown
+- Recent invite tokens are shown as up to three compact full-width chips instead of a wrapping row
+- New in-code vector icons drawn with `QPainter` (command palette, shortcuts, settings gear, appearance, player, GitHub servers, folder, back, sun/moon, accent swatches) with no external assets or new dependencies; icons re-color with the active theme and accent
+- Keyboard shortcuts simplified: `Ctrl+1` focuses Room setup, `Ctrl+2` jumps to the Room invite token, `Ctrl+3` / `Ctrl+,` toggle Settings, and the command palette gained entries for the three Settings categories
+- `ui/styles.py` updated with top-bar, room/settings cards, categorized settings navigation, recent-token chips, settings input padding, and compact-mode rules; `pagePane`/`recentTokensBox` transparency uses object-name targeted rules to avoid cascading into child buttons
+
+### Compatibility
+- UI-only release: all server scanning, favorites, search, host/join validation, recent tokens, theme/accent, command palette, shortcuts and room lifecycle behaviour is preserved
+- No protocol, Worker, or server changes: `server/server.py` and `server host/server.py` remain byte-identical, and no new server requests are introduced
+
 ## [2.4.0] - 2026-12-18
 
 ### Added

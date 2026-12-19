@@ -1,12 +1,14 @@
 """
 SyncWatch - Main window (Obsidian Emerald UI).
 
-Sidebar layout with Host / Join / Settings pages, modern server cards with
-favorites + ping sparklines + Best Server, command palette (Ctrl+K),
-keyboard shortcuts overlay, accent themes, compact mode and session summary.
-All existing sync/server behaviour is preserved.
+Single-screen layout: top bar with brand, Best Server banner and icon actions;
+left column with server discovery; right column with Room setup + Room invite
+side by side on the same screen. The Settings button in the top bar switches
+to a categorized Settings view (Appearance & UI, Player & Paths, GitHub
+Servers). All existing sync/server behaviour is preserved.
 """
 import logging
+import math
 import os
 from threading import Thread
 
@@ -18,9 +20,11 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import (
     Qt, QTimer, QSettings, Signal, QPropertyAnimation, QEasingCurve, QSize,
+    QRectF, QPointF,
 )
 from PySide6.QtGui import (
     QFont, QPainter, QPen, QColor, QIcon, QPixmap, QKeySequence, QShortcut,
+    QPainterPath, QPolygonF,
 )
 
 from . import styles
@@ -541,6 +545,152 @@ class ServerCard(QFrame):
         super().mouseReleaseEvent(event)
 
 
+# ── Modern vector-style icons (drawn locally with QPainter, no assets) ──
+
+def make_swatch_icon(color_str: str, size: int = 14) -> QIcon:
+    """Small filled color dot used by accent buttons."""
+    scale = 3
+    px = max(8, int(size) * scale)
+    pix = QPixmap(px, px)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setPen(QPen(QColor(255, 255, 255, 60), max(1.0, px * 0.04)))
+    p.setBrush(QColor(color_str))
+    m = px * 0.1
+    p.drawEllipse(QRectF(m, m, px - 2 * m, px - 2 * m))
+    p.end()
+    return QIcon(pix)
+
+
+def make_icon(name: str, size: int = 19, color_str: str = "#FFFFFF") -> QIcon:
+    """Draw a crisp line icon on a 24x24 grid and return it as a QIcon."""
+    scale = 3
+    px = max(8, int(size) * scale)
+    pix = QPixmap(px, px)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    col = QColor(color_str)
+    p.scale(px / 24.0, px / 24.0)
+    pen = QPen(col, 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+
+    if name == "command":
+        # Three sliders with knobs
+        for y, kx in ((7.0, 15.0), (12.0, 8.5), (17.0, 13.5)):
+            if kx - 3.3 > 4.0:
+                p.drawLine(QPointF(4.0, y), QPointF(kx - 3.3, y))
+            if kx + 3.3 < 20.0:
+                p.drawLine(QPointF(kx + 3.3, y), QPointF(20.0, y))
+            p.setPen(Qt.NoPen)
+            p.setBrush(col)
+            p.drawEllipse(QPointF(kx, y), 2.5, 2.5)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+
+    elif name == "keyboard":
+        p.drawRoundedRect(QRectF(2.8, 5.8, 18.4, 12.4), 3.0, 3.0)
+        key_xs = (6.6, 9.6, 12.6, 15.6, 18.2)
+        for y in (9.2, 11.7):
+            for x in key_xs:
+                p.drawLine(QPointF(x - 0.05, y), QPointF(x + 0.05, y))
+        p.drawLine(QPointF(6.4, 14.5), QPointF(6.5, 14.5))
+        p.drawLine(QPointF(9.2, 14.5), QPointF(14.8, 14.5))
+        p.drawLine(QPointF(17.5, 14.5), QPointF(17.6, 14.5))
+
+    elif name == "settings":
+        for i in range(8):
+            ang = math.radians(i * 45.0)
+            ca, sa = math.cos(ang), math.sin(ang)
+            p.drawLine(
+                QPointF(12.0 + ca * 6.1, 12.0 + sa * 6.1),
+                QPointF(12.0 + ca * 8.7, 12.0 + sa * 8.7),
+            )
+        p.drawEllipse(QPointF(12.0, 12.0), 5.3, 5.3)
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+        p.drawEllipse(QPointF(12.0, 12.0), 1.9, 1.9)
+
+    elif name == "appearance":
+        # Half-filled circle (theme / appearance)
+        path = QPainterPath()
+        path.moveTo(12.0, 4.4)
+        path.arcTo(QRectF(4.4, 4.4, 15.2, 15.2), 90.0, 180.0)
+        path.closeSubpath()
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+        p.drawPath(path)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QPointF(12.0, 12.0), 7.6, 7.6)
+
+    elif name == "player":
+        p.drawRoundedRect(QRectF(2.6, 4.8, 18.8, 14.4), 3.4, 3.4)
+        tri = QPainterPath()
+        tri.moveTo(10.0, 8.6)
+        tri.lineTo(16.4, 12.0)
+        tri.lineTo(10.0, 15.4)
+        tri.closeSubpath()
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+        p.drawPath(tri)
+
+    elif name == "server":
+        # Globe
+        p.drawEllipse(QPointF(12.0, 12.0), 7.8, 7.8)
+        p.drawEllipse(QPointF(12.0, 12.0), 3.5, 7.8)
+        p.drawLine(QPointF(4.2, 12.0), QPointF(19.8, 12.0))
+
+    elif name == "folder":
+        path = QPainterPath()
+        path.moveTo(3.0, 8.0)
+        path.quadTo(3.0, 6.2, 4.8, 6.2)
+        path.lineTo(9.2, 6.2)
+        path.lineTo(11.2, 8.4)
+        path.lineTo(19.2, 8.4)
+        path.quadTo(21.0, 8.4, 21.0, 10.2)
+        path.lineTo(21.0, 17.0)
+        path.quadTo(21.0, 18.8, 19.2, 18.8)
+        path.lineTo(4.8, 18.8)
+        path.quadTo(3.0, 18.8, 3.0, 17.0)
+        path.closeSubpath()
+        p.drawPath(path)
+
+    elif name == "back":
+        p.drawLine(QPointF(19.0, 12.0), QPointF(5.4, 12.0))
+        p.drawPolyline(QPolygonF([
+            QPointF(11.4, 6.0), QPointF(5.4, 12.0), QPointF(11.4, 18.0),
+        ]))
+
+    elif name == "sun":
+        p.drawEllipse(QPointF(12.0, 12.0), 3.4, 3.4)
+        for i in range(8):
+            ang = math.radians(i * 45.0)
+            ca, sa = math.cos(ang), math.sin(ang)
+            p.drawLine(
+                QPointF(12.0 + ca * 6.1, 12.0 + sa * 6.1),
+                QPointF(12.0 + ca * 8.6, 12.0 + sa * 8.6),
+            )
+
+    elif name == "moon":
+        p.setPen(Qt.NoPen)
+        p.setBrush(col)
+        p.drawEllipse(QPointF(11.2, 12.0), 7.4, 7.4)
+        p.setCompositionMode(QPainter.CompositionMode_Clear)
+        p.setBrush(QColor(0, 0, 0))
+        p.drawEllipse(QPointF(15.8, 9.0), 6.4, 6.4)
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+
+    else:
+        p.drawEllipse(QPointF(12.0, 12.0), 6.0, 6.0)
+
+    p.end()
+    return QIcon(pix)
+
+
 class MainWindow(QWidget):
     """Start screen — Host (on servers), Join, or configure Settings."""
 
@@ -607,30 +757,32 @@ class MainWindow(QWidget):
         self.setProperty("compact", bool(self._compact))
         self.setStyleSheet(styles.get_style())
 
-        root = QHBoxLayout(self)
+        root = QVBoxLayout(self)
         root.setSpacing(0)
         root.setContentsMargins(0, 0, 0, 0)
 
-        root.addWidget(self._build_sidebar())
+        root.addWidget(self._build_top_bar())
 
-        # ── Stacked panels ──
+        # ── Stacked views: 0 = main (servers + room setup + room invite), 1 = settings ──
         self._stack = QStackedWidget()
-        self._stack.addWidget(self._panel_host())
-        self._stack.addWidget(self._panel_join())
+        self._stack.addWidget(self._panel_main())
         self._stack.addWidget(self._panel_settings())
         root.addWidget(self._stack, stretch=1)
 
         self._toast_manager = ToastManager(self)
         self._switch(0)
 
-    def _build_sidebar(self) -> QFrame:
+    # ── Top bar ───────────────────────────────────────────
+
+    def _build_top_bar(self) -> QFrame:
         bar = QFrame()
-        bar.setObjectName("sidebar")
-        bar.setFixedWidth(204 if self._compact else 232)
-        self._sidebar = bar
-        lay = QVBoxLayout(bar)
-        lay.setContentsMargins(14, 18, 14, 14)
-        lay.setSpacing(6)
+        bar.setObjectName("topBar")
+        bar.setFixedHeight(56 if self._compact else 60)
+        self._top_bar = bar
+
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(18, 6, 18, 6)
+        lay.setSpacing(12)
 
         # Brand block
         brand_row = QHBoxLayout()
@@ -649,99 +801,139 @@ class MainWindow(QWidget):
         sub = QLabel("WATCH TOGETHER")
         sub.setObjectName("brandSub")
         title_col.addWidget(sub)
-        brand_row.addLayout(title_col, stretch=1)
+        brand_row.addLayout(title_col)
         lay.addLayout(brand_row)
-        lay.addSpacing(18)
 
-        sec = QLabel("WORKSPACE")
-        sec.setObjectName("tinyLabel")
-        lay.addWidget(sec)
-        lay.addSpacing(2)
+        # Best server banner (always visible in the top bar)
+        self._best_banner = _ClickableFrame()
+        self._best_banner.setObjectName("bestBanner")
+        self._best_banner.setToolTip("Select the fastest online server")
+        self._best_banner.setMinimumWidth(250)
+        self._best_banner.setMinimumHeight(42)
+        self._best_banner.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        bb = QHBoxLayout(self._best_banner)
+        bb.setContentsMargins(14, 5, 12, 5)
+        bb.setSpacing(12)
 
-        self._nav_btns = []
-        nav_specs = [
-            ("\u2302   Host a room", 0),
-            ("\u21E5   Join a room", 1),
-            ("\u2699   Settings", 2),
-        ]
-        for label, idx in nav_specs:
-            btn = QPushButton(label)
-            btn.setObjectName("sideNavBtn")
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setMinimumHeight(38)
-            btn.clicked.connect(lambda _=False, i=idx: self._switch(i))
-            lay.addWidget(btn)
-            self._nav_btns.append(btn)
-        lay.addSpacing(16)
-
-        best_lbl = QLabel("BEST SERVER")
-        best_lbl.setObjectName("tinyLabel")
-        lay.addWidget(best_lbl)
-        lay.addSpacing(2)
-
-        self._side_best = _ClickableFrame()
-        self._side_best.setObjectName("sideBest")
-        self._side_best.setToolTip("Use the fastest online server")
-        sb_lay = QVBoxLayout(self._side_best)
-        sb_lay.setContentsMargins(12, 10, 12, 10)
-        sb_lay.setSpacing(3)
-        self._side_best_name = ElidedLabel(
-            "Scanning\u2026", mode=Qt.ElideRight, max_hint_width=150
+        left_b = QVBoxLayout()
+        left_b.setSpacing(0)
+        self._best_title_lbl = QLabel("BEST SERVER")
+        self._best_title_lbl.setObjectName("tinyLabel")
+        left_b.addWidget(self._best_title_lbl)
+        self._best_name_lbl = ElidedLabel(
+            "Scanning servers\u2026", mode=Qt.ElideRight, max_hint_width=240
         )
-        self._side_best_name.setStyleSheet(
-            f"color: {styles.TEXT}; font-size: 12px; font-weight: 700; background: transparent;"
+        self._best_name_lbl.setStyleSheet(
+            f"color: {styles.TEXT}; font-size: 13px; font-weight: 700; background: transparent;"
         )
-        sb_lay.addWidget(self._side_best_name)
-        self._side_best_meta = ElidedLabel(
-            "Measuring live latency", mode=Qt.ElideRight, max_hint_width=150
+        left_b.addWidget(self._best_name_lbl)
+        bb.addLayout(left_b, stretch=1)
+
+        self._best_meta_lbl = ElidedLabel("", mode=Qt.ElideRight, max_hint_width=280)
+        self._best_meta_lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self._best_meta_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self._best_meta_lbl.setStyleSheet(
+            f"color: {styles.TEXT_DIM}; font-size: 11px; font-weight: 600; background: transparent;"
         )
-        self._side_best_meta.setStyleSheet(
-            f"color: {styles.TEXT_DIM}; font-size: 10px; background: transparent;"
+        bb.addWidget(self._best_meta_lbl)
+
+        self._best_use_lbl = QLabel("Use \u2192")
+        self._best_use_lbl.setStyleSheet(
+            f"color: {styles.TEXT_MUTED}; font-size: 11px; font-weight: 800; background: transparent;"
         )
-        sb_lay.addWidget(self._side_best_meta)
-        self._side_best.clicked.connect(self._use_best_server)
-        lay.addWidget(self._side_best)
+        bb.addWidget(self._best_use_lbl)
+        self._best_banner.clicked.connect(self._use_best_server)
+        lay.addWidget(self._best_banner, stretch=1)
 
-        lay.addStretch(1)
+        # Action icon buttons
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
 
-        self._side_status_lbl = QLabel("Ready \u00B7 local-only UI")
-        self._side_status_lbl.setObjectName("tinyLabel")
-        self._side_status_lbl.setWordWrap(True)
-        lay.addWidget(self._side_status_lbl)
-        lay.addSpacing(4)
+        self._palette_btn = QPushButton()
+        self._palette_btn.setObjectName("topIconBtn")
+        self._palette_btn.setFixedSize(38, 38)
+        self._palette_btn.setIconSize(QSize(19, 19))
+        self._palette_btn.setToolTip("Command palette (Ctrl+K)")
+        self._palette_btn.setCursor(Qt.PointingHandCursor)
+        self._palette_btn.clicked.connect(self._open_command_palette)
+        actions.addWidget(self._palette_btn)
 
-        palette_btn = QPushButton("\u2318   Command Palette")
-        palette_btn.setObjectName("plainBtn")
-        palette_btn.setCursor(Qt.PointingHandCursor)
-        palette_btn.setToolTip("Search and run commands (Ctrl+K)")
-        palette_btn.clicked.connect(self._open_command_palette)
-        lay.addWidget(palette_btn)
+        self._shortcuts_btn = QPushButton()
+        self._shortcuts_btn.setObjectName("topIconBtn")
+        self._shortcuts_btn.setFixedSize(38, 38)
+        self._shortcuts_btn.setIconSize(QSize(19, 19))
+        self._shortcuts_btn.setToolTip("Keyboard shortcuts (F1)")
+        self._shortcuts_btn.setCursor(Qt.PointingHandCursor)
+        self._shortcuts_btn.clicked.connect(self._open_shortcuts)
+        actions.addWidget(self._shortcuts_btn)
 
-        shortcuts_btn = QPushButton("Keyboard shortcuts   ?")
-        shortcuts_btn.setObjectName("ghostBtn")
-        shortcuts_btn.setCursor(Qt.PointingHandCursor)
-        shortcuts_btn.clicked.connect(self._open_shortcuts)
-        lay.addWidget(shortcuts_btn)
+        self._settings_btn = QPushButton("  Settings")
+        self._settings_btn.setObjectName("topSettingsBtn")
+        self._settings_btn.setFixedHeight(38)
+        self._settings_btn.setIconSize(QSize(18, 18))
+        self._settings_btn.setToolTip("Open settings (Ctrl+,)")
+        self._settings_btn.setCursor(Qt.PointingHandCursor)
+        self._settings_btn.clicked.connect(self._toggle_settings)
+        actions.addWidget(self._settings_btn)
+
+        lay.addLayout(actions)
         return bar
 
-    def _switch(self, idx: int):
-        if idx < 0 or idx >= self._stack.count():
+    @staticmethod
+    def _set_obj_name(widget, name: str):
+        if widget.objectName() == name:
             return
-        changed = idx != self._stack.currentIndex()
-        self._stack.setCurrentIndex(idx)
-        for i, btn in enumerate(self._nav_btns):
-            btn.setObjectName("sideNavBtnActive" if i == idx else "sideNavBtn")
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
+        widget.setObjectName(name)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+    def _toggle_settings(self):
+        if self._stack.currentIndex() == 1:
+            self._switch(0)
+        else:
+            self._switch(2)
+
+    def _switch(self, idx: int):
+        """Switch views: 0 = main screen, 1 = main + focus Room invite, 2 = Settings."""
+        try:
+            idx = int(idx)
+        except (TypeError, ValueError):
+            idx = 0
+        idx = max(0, min(idx, 2))
+        page = 1 if idx == 2 else 0
+        changed = page != self._stack.currentIndex()
+        self._stack.setCurrentIndex(page)
+        self._update_topbar_state()
 
         if changed and not styles.REDUCED_MOTION:
             fade_in(self._stack.currentWidget(), styles.MOTION_NORMAL)
 
         if idx == 1:
             self._refresh_recent_tokens()
-        # Refresh server list when switching to host tab (only if empty)
+            if hasattr(self, "j_url"):
+                self.j_url.setFocus()
+                self.j_url.selectAll()
         if idx == 0 and not self._all_servers and self._ui_ready and not self._scanning:
             self._refresh_server_list()
+
+    def _update_topbar_state(self):
+        if not hasattr(self, "_settings_btn"):
+            return
+        on = self._stack.currentIndex() == 1
+        self._set_obj_name(self._settings_btn, "topSettingsBtnActive" if on else "topSettingsBtn")
+        self._settings_btn.setToolTip(
+            "Back to main screen (Ctrl+,)" if on else "Open settings (Ctrl+,)"
+        )
+        self._refresh_icon()
+
+    def _focus_host_setup(self):
+        self._switch(0)
+        if not self.h_user_server.text().strip():
+            self.h_user_server.setFocus()
+            self.h_user_server.selectAll()
+        else:
+            self.h_room_server.setFocus()
+            self.h_room_server.selectAll()
 
     # ── Helper: labelled input ────────────────────────────
 
@@ -751,73 +943,22 @@ class MainWindow(QWidget):
         lbl.setObjectName("fieldLabel")
         layout.addWidget(lbl)
         layout.addWidget(widget)
-        layout.addSpacing(4)
+        layout.addSpacing(2)
 
-    def _page_header(self, title: str, subtitle: str) -> QVBoxLayout:
-        col = QVBoxLayout()
-        col.setSpacing(3)
-        t = QLabel(title)
-        t.setObjectName("pageTitle")
-        col.addWidget(t)
-        s = QLabel(subtitle)
-        s.setObjectName("pageSubtitle")
-        s.setWordWrap(True)
-        col.addWidget(s)
-        return col
+    # ── Main screen: servers (left) + Room setup / Room invite (right) ──
 
-    # ── Host Panel ────────────────────────────────────────
-
-    def _panel_host(self) -> QWidget:
-        """Host a room on an external server."""
+    def _panel_main(self) -> QWidget:
         p = QWidget()
         outer = QHBoxLayout(p)
-        outer.setContentsMargins(26, 22, 26, 22)
-        outer.setSpacing(18)
+        outer.setContentsMargins(22, 12, 22, 12)
+        outer.setSpacing(16)
 
         # ── Left column: server discovery ──
-        left_col = QVBoxLayout()
+        left_wrap = QWidget()
+        left_wrap.setObjectName("pagePane")
+        left_col = QVBoxLayout(left_wrap)
+        left_col.setContentsMargins(0, 0, 0, 0)
         left_col.setSpacing(10)
-        left_col.addLayout(self._page_header(
-            "Create a room",
-            "Choose a fast relay, then set up your watch party.",
-        ))
-        left_col.addSpacing(2)
-
-        # Best server banner
-        self._best_banner = _ClickableFrame()
-        self._best_banner.setObjectName("bestBanner")
-        self._best_banner.setToolTip("Select the fastest online server")
-        bb = QHBoxLayout(self._best_banner)
-        bb.setContentsMargins(14, 9, 14, 9)
-        bb.setSpacing(10)
-        left_b = QVBoxLayout()
-        left_b.setSpacing(1)
-        self._best_title_lbl = QLabel("BEST SERVER")
-        self._best_title_lbl.setObjectName("tinyLabel")
-        left_b.addWidget(self._best_title_lbl)
-        self._best_name_lbl = ElidedLabel(
-            "Scanning servers\u2026", mode=Qt.ElideRight, max_hint_width=200
-        )
-        self._best_name_lbl.setStyleSheet(
-            f"color: {styles.TEXT}; font-size: 13px; font-weight: 700; background: transparent;"
-        )
-        left_b.addWidget(self._best_name_lbl)
-        bb.addLayout(left_b, stretch=1)
-        self._best_meta_lbl = ElidedLabel("", mode=Qt.ElideRight, max_hint_width=260)
-        self._best_meta_lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        self._best_meta_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self._best_meta_lbl.setStyleSheet(
-            f"color: {styles.TEXT_DIM}; font-size: 11px; font-weight: 600; background: transparent;"
-        )
-        bb.addWidget(self._best_meta_lbl)
-        self._best_use_lbl = QLabel("Use \u2192")
-        self._best_use_lbl.setStyleSheet(
-            f"color: {styles.ACCENT}; font-size: 11px; font-weight: 800; background: transparent;"
-        )
-        bb.addWidget(self._best_use_lbl)
-        self._best_banner.clicked.connect(self._use_best_server)
-        self._best_banner.setVisible(False)
-        left_col.addWidget(self._best_banner)
 
         # Search + favorites filter + refresh row
         search_row = QHBoxLayout()
@@ -912,20 +1053,48 @@ class MainWindow(QWidget):
         self._server_info_label.setWordWrap(True)
         left_col.addWidget(self._server_info_label)
 
-        outer.addLayout(left_col, stretch=1)
+        outer.addWidget(left_wrap, stretch=1)
 
-        # ── Right column: room setup card ──
+        # ── Right column: Room setup + Room invite (scrolls on short windows) ──
         self._host_form_wrap = QWidget()
-        self._host_form_wrap.setFixedWidth(320 if self._compact else 360)
-        form_col = QVBoxLayout(self._host_form_wrap)
-        form_col.setContentsMargins(0, 0, 0, 0)
-        form_col.setSpacing(0)
+        self._host_form_wrap.setObjectName("hostForm")
+        self._host_form_wrap.setFixedWidth(330 if self._compact else 372)
+        wrap_lay = QVBoxLayout(self._host_form_wrap)
+        wrap_lay.setContentsMargins(0, 0, 0, 0)
+        wrap_lay.setSpacing(0)
 
-        self._server_card = QFrame()
-        self._server_card.setObjectName("card")
-        sv_lay = QVBoxLayout(self._server_card)
-        sv_lay.setContentsMargins(20, 18, 20, 18)
-        sv_lay.setSpacing(4)
+        self._right_scroll = QScrollArea()
+        self._right_scroll.setWidgetResizable(True)
+        self._right_scroll.setFrameShape(QFrame.NoFrame)
+        self._right_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._right_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self._right_scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QScrollArea > QWidget > QWidget { background: transparent; }"
+        )
+
+        right_content = QWidget()
+        right_content.setObjectName("pagePane")
+        form_col = QVBoxLayout(right_content)
+        form_col.setContentsMargins(0, 0, 3, 0)
+        form_col.setSpacing(10)
+        self._server_card = self._build_room_setup_card()
+        self._invite_card = self._build_room_invite_card()
+        form_col.addWidget(self._server_card)
+        form_col.addWidget(self._invite_card)
+        form_col.addStretch(1)
+
+        self._right_scroll.setWidget(right_content)
+        wrap_lay.addWidget(self._right_scroll)
+        outer.addWidget(self._host_form_wrap)
+        return p
+
+    def _build_room_setup_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("roomCard")
+        sv_lay = QVBoxLayout(card)
+        sv_lay.setContentsMargins(16, 12, 16, 10)
+        sv_lay.setSpacing(2)
 
         sv_sec = QLabel("Room setup")
         sv_sec.setObjectName("sectionLabel")
@@ -934,7 +1103,7 @@ class MainWindow(QWidget):
         sv_hint.setObjectName("mutedLabel")
         sv_hint.setWordWrap(True)
         sv_lay.addWidget(sv_hint)
-        sv_lay.addSpacing(10)
+        sv_lay.addSpacing(6)
 
         # Server room form — username + max users in one row
         srv_row0 = QHBoxLayout()
@@ -967,7 +1136,7 @@ class MainWindow(QWidget):
         self.h_pass_server.setEchoMode(QLineEdit.Password)
         self._field("PASSWORD", self.h_pass_server, sc2)
         sv_lay.addLayout(sc2)
-        sv_lay.addSpacing(6)
+        sv_lay.addSpacing(4)
 
         # Share info + features toggles
         srv_mr = QHBoxLayout()
@@ -976,8 +1145,8 @@ class MainWindow(QWidget):
         srv_f4 = QFrame()
         srv_f4.setObjectName("miniCard")
         srv_c4 = QVBoxLayout(srv_f4)
-        srv_c4.setContentsMargins(8, 7, 8, 7)
-        srv_c4.setSpacing(5)
+        srv_c4.setContentsMargins(8, 6, 8, 6)
+        srv_c4.setSpacing(4)
         srv_lbl4 = QLabel("SHARE ROOM INFO")
         srv_lbl4.setObjectName("fieldLabel")
         srv_lbl4.setAlignment(Qt.AlignCenter)
@@ -985,7 +1154,7 @@ class MainWindow(QWidget):
         self.h_srv_share_info_btn = QPushButton("Enabled")
         self.h_srv_share_info_btn.setObjectName("toggleOn")
         self.h_srv_share_info_btn.setCursor(Qt.PointingHandCursor)
-        self.h_srv_share_info_btn.setFixedHeight(30)
+        self.h_srv_share_info_btn.setFixedHeight(28)
         self.h_srv_share_info_btn.clicked.connect(self._toggle_srv_share_info)
         srv_c4.addWidget(srv_lbl4)
         srv_c4.addWidget(self.h_srv_share_info_btn)
@@ -994,8 +1163,8 @@ class MainWindow(QWidget):
         srv_f5 = QFrame()
         srv_f5.setObjectName("miniCard")
         srv_c5 = QVBoxLayout(srv_f5)
-        srv_c5.setContentsMargins(8, 7, 8, 7)
-        srv_c5.setSpacing(5)
+        srv_c5.setContentsMargins(8, 6, 8, 6)
+        srv_c5.setSpacing(4)
         srv_lbl5 = QLabel("USER FEATURES")
         srv_lbl5.setObjectName("fieldLabel")
         srv_lbl5.setAlignment(Qt.AlignCenter)
@@ -1003,33 +1172,112 @@ class MainWindow(QWidget):
         self.h_srv_features_btn = QPushButton("Disabled")
         self.h_srv_features_btn.setObjectName("toggleOff")
         self.h_srv_features_btn.setCursor(Qt.PointingHandCursor)
-        self.h_srv_features_btn.setFixedHeight(30)
+        self.h_srv_features_btn.setFixedHeight(28)
         self.h_srv_features_btn.clicked.connect(self._toggle_srv_features)
         srv_c5.addWidget(srv_lbl5)
         srv_c5.addWidget(self.h_srv_features_btn)
         srv_mr.addWidget(srv_f5, stretch=1)
 
         sv_lay.addLayout(srv_mr)
-        sv_lay.addSpacing(12)
+        sv_lay.addSpacing(6)
 
         self._selected_server_hint = QLabel("No server selected yet")
         self._selected_server_hint.setObjectName("mutedLabel")
         self._selected_server_hint.setWordWrap(True)
         sv_lay.addWidget(self._selected_server_hint)
-        sv_lay.addSpacing(8)
+        sv_lay.addSpacing(4)
 
         self.btn_host_server = QPushButton("Create Room")
         self.btn_host_server.setObjectName("accentBtn")
-        self.btn_host_server.setMinimumHeight(44)
+        self.btn_host_server.setMinimumHeight(42)
         self.btn_host_server.setFont(QFont("Segoe UI", 12, QFont.Bold))
         self.btn_host_server.setCursor(Qt.PointingHandCursor)
         self.btn_host_server.clicked.connect(self._on_host_server)
         sv_lay.addWidget(self.btn_host_server)
+        return card
 
-        form_col.addWidget(self._server_card)
-        form_col.addStretch(1)
-        outer.addWidget(self._host_form_wrap)
-        return p
+    def _build_room_invite_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("roomCard")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(16, 12, 16, 10)
+        lay.setSpacing(2)
+
+        sec = QLabel("Room invite")
+        sec.setObjectName("sectionLabel")
+        lay.addWidget(sec)
+        lay.addSpacing(6)
+
+        tok_lbl = QLabel("ROOM TOKEN")
+        tok_lbl.setObjectName("fieldLabel")
+        lay.addWidget(tok_lbl)
+        tok_row = QHBoxLayout()
+        tok_row.setSpacing(8)
+        self.j_url = QLineEdit()
+        self.j_url.setPlaceholderText("Paste the room token here")
+        tok_row.addWidget(self.j_url, stretch=1)
+        paste_btn = QPushButton("Paste")
+        paste_btn.setObjectName("plainBtn")
+        paste_btn.setCursor(Qt.PointingHandCursor)
+        paste_btn.setToolTip("Paste a token from the clipboard")
+        paste_btn.setFixedHeight(36)
+        paste_btn.clicked.connect(self._paste_join_token)
+        tok_row.addWidget(paste_btn)
+        lay.addLayout(tok_row)
+        lay.addSpacing(4)
+
+        # Recent local invites (stored locally only)
+        self._recent_tokens_box = QWidget()
+        self._recent_tokens_box.setObjectName("recentTokensBox")
+        rt_lay = QVBoxLayout(self._recent_tokens_box)
+        rt_lay.setContentsMargins(0, 0, 0, 0)
+        rt_lay.setSpacing(4)
+        rt_head = QHBoxLayout()
+        rt_head.setSpacing(6)
+        rt_lbl = QLabel("RECENT INVITES")
+        rt_lbl.setObjectName("fieldLabel")
+        rt_head.addWidget(rt_lbl)
+        rt_head.addStretch()
+        rt_clear = QPushButton("Clear")
+        rt_clear.setObjectName("linkBtn")
+        rt_clear.setCursor(Qt.PointingHandCursor)
+        rt_clear.setFixedHeight(20)
+        rt_clear.clicked.connect(self._clear_recent_tokens)
+        rt_head.addWidget(rt_clear)
+        rt_lay.addLayout(rt_head)
+        self._recent_tokens_row = QVBoxLayout()
+        self._recent_tokens_row.setSpacing(4)
+        rt_lay.addLayout(self._recent_tokens_row)
+        self._recent_tokens_box.setVisible(False)
+        lay.addWidget(self._recent_tokens_box)
+        lay.addSpacing(4)
+
+        self.j_user = QLineEdit()
+        self.j_user.setPlaceholderText("Display name")
+        self._field("USERNAME", self.j_user, lay)
+
+        self.j_pass = QLineEdit()
+        self.j_pass.setPlaceholderText("If required")
+        self.j_pass.setEchoMode(QLineEdit.Password)
+        self._field("PASSWORD", self.j_pass, lay)
+
+        tip = QLabel(
+            "Passwords are never in the token \u2014 ask the host."
+        )
+        tip.setObjectName("inviteTip")
+        tip.setWordWrap(True)
+        lay.addSpacing(2)
+        lay.addWidget(tip)
+        lay.addSpacing(4)
+
+        self.btn_join = QPushButton("Join Room")
+        self.btn_join.setObjectName("accentBtn")
+        self.btn_join.setMinimumHeight(42)
+        self.btn_join.setFont(QFont("Segoe UI", 12, QFont.Bold))
+        self.btn_join.setCursor(Qt.PointingHandCursor)
+        self.btn_join.clicked.connect(self._on_join)
+        lay.addWidget(self.btn_join)
+        return card
 
     # ── Server list helpers (modern card-based) ───────────
 
@@ -1051,10 +1299,14 @@ class MainWindow(QWidget):
         self._clear_server_cards()
         self._server_info_label.setText("Scanning servers\u2026")
         self._best_name_lbl.setText("Scanning servers\u2026")
+        self._best_name_lbl.setStyleSheet(
+            f"color: {styles.TEXT}; font-size: 13px; font-weight: 700; background: transparent;"
+        )
         self._best_meta_lbl.setText("")
+        self._best_use_lbl.setStyleSheet(
+            f"color: {styles.TEXT_MUTED}; font-size: 11px; font-weight: 800; background: transparent;"
+        )
         self._best_banner.setVisible(True)
-        self._side_best_name.setText("Scanning\u2026")
-        self._side_best_meta.setText("Measuring live latency")
 
         # Show the progress widget inside the server list area
         self._scan_progress_widget.reset_progress()
@@ -1128,17 +1380,25 @@ class MainWindow(QWidget):
         self._rebuild_server_cards(servers, search_text)
 
     def _update_best_widgets(self, servers: list):
-        """Refresh the Best Server banner and sidebar shortcut (local only)."""
+        """Refresh the Best Server banner in the top bar (local only)."""
         best = best_server(servers or [])
         self._best_server = best
+        self._best_title_lbl.setStyleSheet(
+            f"color: {styles.ACCENT}; font-size: 9px; font-weight: 800; letter-spacing: 1px; background: transparent;"
+        )
+        self._best_banner.setVisible(True)
         if not best:
             self._best_name_lbl.setText(
                 "Looking for live servers\u2026" if self._scanning else "No live servers right now"
             )
+            self._best_name_lbl.setStyleSheet(
+                f"color: {styles.TEXT if self._scanning else styles.TEXT_DIM}; "
+                f"font-size: 13px; font-weight: 700; background: transparent;"
+            )
             self._best_meta_lbl.setText("")
-            self._side_best.setVisible(False)
-            if not servers:
-                self._best_banner.setVisible(False)
+            self._best_use_lbl.setStyleSheet(
+                f"color: {styles.TEXT_MUTED}; font-size: 11px; font-weight: 800; background: transparent;"
+            )
             return
 
         name = server_short_name(best)
@@ -1157,20 +1417,9 @@ class MainWindow(QWidget):
         self._best_meta_lbl.setStyleSheet(
             f"color: {q_color}; font-size: 11px; font-weight: 700; background: transparent;"
         )
-        self._best_title_lbl.setStyleSheet(
-            f"color: {styles.ACCENT}; font-size: 9px; font-weight: 800; letter-spacing: 1px; background: transparent;"
+        self._best_use_lbl.setStyleSheet(
+            f"color: {styles.ACCENT}; font-size: 11px; font-weight: 800; background: transparent;"
         )
-        self._best_banner.setVisible(True)
-
-        self._side_best_name.setText(f"{name}  \u00B7  {ping_txt}")
-        self._side_best_name.setStyleSheet(
-            f"color: {styles.TEXT}; font-size: 12px; font-weight: 700; background: transparent;"
-        )
-        self._side_best_meta.setText(f"{q_label}{rooms_txt}")
-        self._side_best_meta.setStyleSheet(
-            f"color: {q_color}; font-size: 10px; font-weight: 600; background: transparent;"
-        )
-        self._side_best.setVisible(True)
 
     def _use_best_server(self):
         if not self._best_server:
@@ -1356,109 +1605,6 @@ class MainWindow(QWidget):
         if self._all_servers:
             self._rebuild_server_cards(self._all_servers, search_text)
 
-    # ── Join Panel ────────────────────────────────────────
-
-    def _panel_join(self) -> QWidget:
-        p = QWidget()
-        outer = QVBoxLayout(p)
-        outer.setContentsMargins(26, 22, 26, 22)
-        outer.setSpacing(14)
-
-        outer.addLayout(self._page_header(
-            "Join a room",
-            "Paste an invite token from the host and pick a display name.",
-        ))
-
-        row = QHBoxLayout()
-        row.addStretch(1)
-
-        card = QFrame()
-        card.setObjectName("card")
-        card.setMaximumWidth(660)
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(24, 20, 24, 20)
-        lay.setSpacing(4)
-
-        sec = QLabel("Room invite")
-        sec.setObjectName("sectionLabel")
-        lay.addWidget(sec)
-        lay.addSpacing(8)
-
-        tok_lbl = QLabel("ROOM TOKEN")
-        tok_lbl.setObjectName("fieldLabel")
-        lay.addWidget(tok_lbl)
-        tok_row = QHBoxLayout()
-        tok_row.setSpacing(8)
-        self.j_url = QLineEdit()
-        self.j_url.setPlaceholderText("Paste the room token here")
-        tok_row.addWidget(self.j_url, stretch=1)
-        paste_btn = QPushButton("Paste")
-        paste_btn.setObjectName("plainBtn")
-        paste_btn.setCursor(Qt.PointingHandCursor)
-        paste_btn.setToolTip("Paste a token from the clipboard")
-        paste_btn.clicked.connect(self._paste_join_token)
-        tok_row.addWidget(paste_btn)
-        lay.addLayout(tok_row)
-        lay.addSpacing(6)
-
-        # Recent local invites (stored locally in QSettings only)
-        self._recent_tokens_box = QWidget()
-        self._recent_tokens_box.setStyleSheet("background: transparent;")
-        rt_lay = QVBoxLayout(self._recent_tokens_box)
-        rt_lay.setContentsMargins(0, 0, 0, 0)
-        rt_lay.setSpacing(5)
-        rt_head = QHBoxLayout()
-        rt_head.setSpacing(6)
-        rt_lbl = QLabel("RECENT INVITES")
-        rt_lbl.setObjectName("fieldLabel")
-        rt_head.addWidget(rt_lbl)
-        rt_head.addStretch()
-        rt_clear = QPushButton("Clear")
-        rt_clear.setObjectName("ghostBtn")
-        rt_clear.setCursor(Qt.PointingHandCursor)
-        rt_clear.setFixedHeight(22)
-        rt_clear.clicked.connect(self._clear_recent_tokens)
-        rt_head.addWidget(rt_clear)
-        rt_lay.addLayout(rt_head)
-        self._recent_tokens_row = QHBoxLayout()
-        self._recent_tokens_row.setSpacing(6)
-        rt_lay.addLayout(self._recent_tokens_row)
-        self._recent_tokens_box.setVisible(False)
-        lay.addWidget(self._recent_tokens_box)
-        lay.addSpacing(6)
-
-        self.j_user = QLineEdit()
-        self.j_user.setPlaceholderText("Display name")
-        self._field("USERNAME", self.j_user, lay)
-
-        self.j_pass = QLineEdit()
-        self.j_pass.setPlaceholderText("If required")
-        self.j_pass.setEchoMode(QLineEdit.Password)
-        self._field("PASSWORD", self.j_pass, lay)
-
-        tip = QLabel(
-            "Tokens are encrypted server addresses. Passwords are never included "
-            "in the token \u2014 ask the host if you need one."
-        )
-        tip.setObjectName("infoLabel")
-        tip.setWordWrap(True)
-        lay.addSpacing(4)
-        lay.addWidget(tip)
-        lay.addStretch()
-
-        self.btn_join = QPushButton("Join Room")
-        self.btn_join.setObjectName("accentBtn")
-        self.btn_join.setMinimumHeight(44)
-        self.btn_join.setFont(QFont("Segoe UI", 12, QFont.Bold))
-        self.btn_join.setCursor(Qt.PointingHandCursor)
-        self.btn_join.clicked.connect(self._on_join)
-        lay.addWidget(self.btn_join)
-
-        row.addWidget(card, stretch=1)
-        row.addStretch(1)
-        outer.addLayout(row, stretch=1)
-        return p
-
     def _paste_join_token(self):
         text = (QApplication.clipboard().text() or "").strip()
         if not text:
@@ -1477,16 +1623,18 @@ class MainWindow(QWidget):
             w = item.widget() if item else None
             if w is not None:
                 w.deleteLater()
-        tokens = self._local_store.recent_tokens()[:5]
+        tokens = self._local_store.recent_tokens()[:3]
         if not tokens:
             self._recent_tokens_box.setVisible(False)
             return
         for tok in tokens:
-            label = tok if len(tok) <= 18 else f"{tok[:10]}\u2026{tok[-4:]}"
+            label = tok if len(tok) <= 22 else f"{tok[:12]}\u2026{tok[-6:]}"
             chip = QPushButton(f"\u25C6  {label}")
-            chip.setObjectName("chipBtn")
+            chip.setObjectName("tokenChipBtn")
             chip.setCursor(Qt.PointingHandCursor)
             chip.setToolTip(tok)
+            chip.setFixedHeight(26)
+            chip.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             chip.clicked.connect(lambda _=False, t=tok: self._use_recent_token(t))
             row.addWidget(chip)
         row.addStretch(1)
@@ -1501,42 +1649,261 @@ class MainWindow(QWidget):
         self._refresh_recent_tokens()
         self._toast("Recent invites cleared.", "info", 1500)
 
-    # ── Settings Panel ────────────────────────────────────
+    # ── Settings view (categorized) ───────────────────────
 
     def _panel_settings(self) -> QWidget:
         p = QWidget()
-        outer = QVBoxLayout(p)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
+        outer = QHBoxLayout(p)
+        outer.setContentsMargins(22, 16, 22, 16)
+        outer.setSpacing(16)
 
+        # Category navigation
+        nav = QFrame()
+        nav.setObjectName("settingsNav")
+        self._settings_nav = nav
+        nav.setFixedWidth(184 if self._compact else 220)
+        nl = QVBoxLayout(nav)
+        nl.setContentsMargins(12, 16, 12, 12)
+        nl.setSpacing(6)
+        nav_title = QLabel("SETTINGS")
+        nav_title.setObjectName("tinyLabel")
+        nl.addWidget(nav_title)
+        nl.addSpacing(4)
+
+        self._settings_nav_btns = {}
+        for key, label, icon_name, tip in (
+            ("appearance", "Appearance && UI", "appearance", "Theme, accent color, compact mode and motion"),
+            ("player", "Player && Paths", "player", "Default player and VLC / MPV executable paths"),
+            ("servers", "GitHub Servers", "server", "Official list or your own GitHub server source"),
+        ):
+            btn = QPushButton("  " + label)
+            btn.setObjectName("settingsNavBtn")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setFixedHeight(42)
+            btn.setIconSize(QSize(18, 18))
+            btn.setToolTip(tip)
+            btn.clicked.connect(lambda _=False, k=key: self._switch_settings_cat(k))
+            nl.addWidget(btn)
+            self._settings_nav_btns[key] = (btn, icon_name)
+        nl.addStretch(1)
+
+        note = QLabel("Preferences are stored on this device only.")
+        note.setObjectName("mutedLabel")
+        note.setWordWrap(True)
+        nl.addWidget(note)
+        nl.addSpacing(2)
+
+        self._settings_back_btn = QPushButton("  Back to main")
+        self._settings_back_btn.setObjectName("plainBtn")
+        self._settings_back_btn.setCursor(Qt.PointingHandCursor)
+        self._settings_back_btn.setFixedHeight(36)
+        self._settings_back_btn.setIconSize(QSize(16, 16))
+        self._settings_back_btn.clicked.connect(lambda: self._switch(0))
+        nl.addWidget(self._settings_back_btn)
+        outer.addWidget(nav)
+
+        # Content column
+        content = QWidget()
+        content.setObjectName("pagePane")
+        cl = QVBoxLayout(content)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(12)
+
+        header = QVBoxLayout()
+        header.setSpacing(3)
+        self._settings_title = QLabel("Appearance & Interface")
+        self._settings_title.setObjectName("pageTitle")
+        header.addWidget(self._settings_title)
+        self._settings_subtitle = QLabel("")
+        self._settings_subtitle.setObjectName("pageSubtitle")
+        self._settings_subtitle.setWordWrap(True)
+        header.addWidget(self._settings_subtitle)
+        cl.addLayout(header)
+
+        self._settings_stack = QStackedWidget()
+        self._settings_stack.addWidget(self._settings_page_appearance())
+        self._settings_stack.addWidget(self._settings_page_player())
+        self._settings_stack.addWidget(self._settings_page_servers())
+        cl.addWidget(self._settings_stack, stretch=1)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(12)
+        save_hint = QLabel(
+            "Changes apply instantly. Player paths and server source are stored when you save."
+        )
+        save_hint.setObjectName("infoLabel")
+        save_hint.setWordWrap(True)
+        footer.addWidget(save_hint, stretch=1)
+        self._save_btn = QPushButton("Save Settings")
+        self._save_btn.setObjectName("accentBtn")
+        self._save_btn.setMinimumHeight(42)
+        self._save_btn.setMinimumWidth(190)
+        self._save_btn.setFont(QFont("Segoe UI", 12, QFont.Bold))
+        self._save_btn.setCursor(Qt.PointingHandCursor)
+        self._save_btn.clicked.connect(self._on_save)
+        footer.addWidget(self._save_btn)
+        cl.addLayout(footer)
+
+        outer.addWidget(content, stretch=1)
+        self._switch_settings_cat("appearance")
+        return p
+
+    def _settings_scroll_page(self, cards: list) -> QWidget:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
-
         content = QWidget()
-        content.setStyleSheet("background: transparent;")
+        content.setObjectName("pagePane")
         lay = QVBoxLayout(content)
-        lay.setContentsMargins(26, 22, 26, 22)
-        lay.setSpacing(14)
+        lay.setContentsMargins(0, 2, 8, 2)
+        lay.setSpacing(12)
+        for card in cards:
+            lay.addWidget(card)
+        lay.addStretch(1)
+        scroll.setWidget(content)
+        return scroll
 
-        lay.addLayout(self._page_header(
-            "Settings",
-            "Tune playback, server sources and appearance. Changes save as you go.",
-        ))
-
-        # ── Playback card ──
+    def _settings_card(self, title: str, subtitle: str = ""):
         card = QFrame()
-        card.setObjectName("card")
-        pl = QVBoxLayout(card)
-        pl.setContentsMargins(22, 18, 22, 18)
-        pl.setSpacing(4)
-
-        sec = QLabel("Playback")
+        card.setObjectName("settingsCard")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(4)
+        sec = QLabel(title)
         sec.setObjectName("sectionLabel")
-        pl.addWidget(sec)
-        pl.addSpacing(8)
+        lay.addWidget(sec)
+        if subtitle:
+            sub = QLabel(subtitle)
+            sub.setObjectName("mutedLabel")
+            sub.setWordWrap(True)
+            lay.addWidget(sub)
+        lay.addSpacing(8)
+        return card, lay
+
+    def _settings_page_appearance(self) -> QWidget:
+        # ── Theme & accent ──
+        card, al = self._settings_card(
+            "Theme & accent",
+            "Obsidian dark is the default look. Accent colors apply across the app instantly.",
+        )
+
+        theme_lbl = QLabel("THEME")
+        theme_lbl.setObjectName("fieldLabel")
+        al.addWidget(theme_lbl)
+
+        theme_row = QHBoxLayout()
+        theme_row.setSpacing(8)
+        self.s_theme_dark = QPushButton("  Dark Mode")
+        self.s_theme_dark.setObjectName("accentBtn")
+        self.s_theme_dark.setCursor(Qt.PointingHandCursor)
+        self.s_theme_dark.setMinimumHeight(38)
+        self.s_theme_dark.setIconSize(QSize(16, 16))
+        self.s_theme_dark.clicked.connect(lambda: self._set_theme("dark"))
+        theme_row.addWidget(self.s_theme_dark)
+
+        self.s_theme_light = QPushButton("  Light Mode")
+        self.s_theme_light.setCursor(Qt.PointingHandCursor)
+        self.s_theme_light.setMinimumHeight(38)
+        self.s_theme_light.setIconSize(QSize(16, 16))
+        self.s_theme_light.clicked.connect(lambda: self._set_theme("light"))
+        theme_row.addWidget(self.s_theme_light)
+        theme_row.addStretch(1)
+        al.addLayout(theme_row)
+        al.addSpacing(10)
+
+        accent_lbl = QLabel("ACCENT")
+        accent_lbl.setObjectName("fieldLabel")
+        al.addWidget(accent_lbl)
+        accent_row = QHBoxLayout()
+        accent_row.setSpacing(8)
+        self._accent_btns = {}
+        for key, info in styles.ACCENT_THEMES.items():
+            btn = QPushButton("  " + info.get("label", key.title()))
+            btn.setObjectName("accentBtn" if key == styles.current_accent() else "plainBtn")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setMinimumHeight(34)
+            btn.setIconSize(QSize(14, 14))
+            btn.clicked.connect(lambda _=False, n=key: self._apply_accent(n))
+            accent_row.addWidget(btn)
+            self._accent_btns[key] = btn
+        accent_row.addStretch(1)
+        al.addLayout(accent_row)
+
+        # ── Interface ──
+        icard, il = self._settings_card(
+            "Interface",
+            "Tune density and motion. Both options are saved locally on this device.",
+        )
+
+        pref_row = QHBoxLayout()
+        pref_row.setSpacing(10)
+
+        comp_f = QFrame()
+        comp_f.setObjectName("miniCard")
+        cfl = QVBoxLayout(comp_f)
+        cfl.setContentsMargins(10, 8, 10, 8)
+        cfl.setSpacing(5)
+        cl = QLabel("COMPACT MODE")
+        cl.setObjectName("fieldLabel")
+        cfl.addWidget(cl)
+        self._compact_btn = QPushButton("Disabled")
+        self._compact_btn.setObjectName("toggleOn" if self._compact else "toggleOff")
+        self._compact_btn.setCursor(Qt.PointingHandCursor)
+        self._compact_btn.setFixedHeight(30)
+        self._compact_btn.setToolTip("Tighter spacing and smaller server cards")
+        self._compact_btn.clicked.connect(
+            lambda: self._set_compact_mode(not self._compact)
+        )
+        cfl.addWidget(self._compact_btn)
+        cfl.addWidget(self._mini_hint("Tighter spacing, smaller cards"))
+        pref_row.addWidget(comp_f, stretch=1)
+
+        mot_f = QFrame()
+        mot_f.setObjectName("miniCard")
+        mfl = QVBoxLayout(mot_f)
+        mfl.setContentsMargins(10, 8, 10, 8)
+        mfl.setSpacing(5)
+        ml = QLabel("REDUCED MOTION")
+        ml.setObjectName("fieldLabel")
+        mfl.addWidget(ml)
+        self._motion_btn = QPushButton("Disabled")
+        self._motion_btn.setObjectName("toggleOff")
+        self._motion_btn.setCursor(Qt.PointingHandCursor)
+        self._motion_btn.setFixedHeight(30)
+        self._motion_btn.setToolTip("Disable fades, pulses and card hover animations")
+        self._motion_btn.clicked.connect(
+            lambda: self._set_reduced_motion_mode(not styles.REDUCED_MOTION)
+        )
+        mfl.addWidget(self._motion_btn)
+        mfl.addWidget(self._mini_hint("No fades, pulses or lifts"))
+        pref_row.addWidget(mot_f, stretch=1)
+        il.addLayout(pref_row)
+        il.addSpacing(8)
+
+        self._settings_shortcuts_btn = QPushButton("  View keyboard shortcuts")
+        self._settings_shortcuts_btn.setObjectName("plainBtn")
+        self._settings_shortcuts_btn.setCursor(Qt.PointingHandCursor)
+        self._settings_shortcuts_btn.setIconSize(QSize(16, 16))
+        self._settings_shortcuts_btn.clicked.connect(self._open_shortcuts)
+        il.addWidget(self._settings_shortcuts_btn, alignment=Qt.AlignLeft)
+
+        return self._settings_scroll_page([card, icard])
+
+    @staticmethod
+    def _mini_hint(text: str) -> QLabel:
+        lbl = QLabel(text)
+        lbl.setObjectName("mutedLabel")
+        lbl.setWordWrap(True)
+        return lbl
+
+    def _settings_page_player(self) -> QWidget:
+        # ── Active player ──
+        card, pl = self._settings_card(
+            "Active player",
+            "Choose which player SyncWatch launches for synchronized playback.",
+        )
 
         player_sel_lbl = QLabel("PLAYER")
         player_sel_lbl.setObjectName("fieldLabel")
@@ -1544,67 +1911,71 @@ class MainWindow(QWidget):
 
         player_sel_row = QHBoxLayout()
         player_sel_row.setSpacing(8)
-        self.s_player_vlc = QPushButton("VLC")
+        self.s_player_vlc = QPushButton("  VLC")
         self.s_player_vlc.setObjectName("accentBtn")
         self.s_player_vlc.setCursor(Qt.PointingHandCursor)
-        self.s_player_vlc.setMinimumHeight(34)
+        self.s_player_vlc.setMinimumHeight(36)
+        self.s_player_vlc.setIconSize(QSize(16, 16))
         self.s_player_vlc.clicked.connect(lambda: self._set_player("vlc"))
         player_sel_row.addWidget(self.s_player_vlc)
 
-        self.s_player_mpv = QPushButton("MPV")
+        self.s_player_mpv = QPushButton("  MPV")
         self.s_player_mpv.setCursor(Qt.PointingHandCursor)
-        self.s_player_mpv.setMinimumHeight(34)
+        self.s_player_mpv.setMinimumHeight(36)
+        self.s_player_mpv.setIconSize(QSize(16, 16))
         self.s_player_mpv.clicked.connect(lambda: self._set_player("mpv"))
         player_sel_row.addWidget(self.s_player_mpv)
         player_sel_row.addStretch(1)
         pl.addLayout(player_sel_row)
-        pl.addSpacing(10)
 
-        # ── VLC path ──
+        # ── Player paths ──
+        pcard, pcl = self._settings_card(
+            "Player paths",
+            "Leave a field blank to auto-detect the player in its default install location.",
+        )
+
+        lbl_vlc = QLabel("VLC PATH")
+        lbl_vlc.setObjectName("fieldLabel")
+        pcl.addWidget(lbl_vlc)
         vlc_row = QHBoxLayout()
         vlc_row.setSpacing(8)
         self.s_vlc = QLineEdit()
         self.s_vlc.setPlaceholderText("Auto-detected or browse manually")
         vlc_row.addWidget(self.s_vlc, stretch=1)
-        browse = QPushButton("Browse")
-        browse.setObjectName("plainBtn")
-        browse.setCursor(Qt.PointingHandCursor)
-        browse.clicked.connect(self._browse_vlc)
-        vlc_row.addWidget(browse)
-        lbl_vlc = QLabel("VLC PATH")
-        lbl_vlc.setObjectName("fieldLabel")
-        pl.addWidget(lbl_vlc)
-        pl.addLayout(vlc_row)
-        pl.addSpacing(8)
+        self._vlc_browse_btn = QPushButton("  Browse")
+        self._vlc_browse_btn.setObjectName("plainBtn")
+        self._vlc_browse_btn.setCursor(Qt.PointingHandCursor)
+        self._vlc_browse_btn.setFixedHeight(37)
+        self._vlc_browse_btn.setIconSize(QSize(16, 16))
+        self._vlc_browse_btn.clicked.connect(self._browse_vlc)
+        vlc_row.addWidget(self._vlc_browse_btn)
+        pcl.addLayout(vlc_row)
+        pcl.addSpacing(10)
 
-        # ── MPV path ──
+        lbl_mpv = QLabel("MPV PATH")
+        lbl_mpv.setObjectName("fieldLabel")
+        pcl.addWidget(lbl_mpv)
         mpv_row = QHBoxLayout()
         mpv_row.setSpacing(8)
         self.s_mpv = QLineEdit()
         self.s_mpv.setPlaceholderText("Auto-detected or browse manually")
         mpv_row.addWidget(self.s_mpv, stretch=1)
-        browse_mpv = QPushButton("Browse")
-        browse_mpv.setObjectName("plainBtn")
-        browse_mpv.setCursor(Qt.PointingHandCursor)
-        browse_mpv.clicked.connect(self._browse_mpv)
-        mpv_row.addWidget(browse_mpv)
-        lbl_mpv = QLabel("MPV PATH")
-        lbl_mpv.setObjectName("fieldLabel")
-        pl.addWidget(lbl_mpv)
-        pl.addLayout(mpv_row)
-        lay.addWidget(card)
+        self._mpv_browse_btn = QPushButton("  Browse")
+        self._mpv_browse_btn.setObjectName("plainBtn")
+        self._mpv_browse_btn.setCursor(Qt.PointingHandCursor)
+        self._mpv_browse_btn.setFixedHeight(37)
+        self._mpv_browse_btn.setIconSize(QSize(16, 16))
+        self._mpv_browse_btn.clicked.connect(self._browse_mpv)
+        mpv_row.addWidget(self._mpv_browse_btn)
+        pcl.addLayout(mpv_row)
 
-        # ── Server list source card ──
-        src_card = QFrame()
-        src_card.setObjectName("card")
-        sl = QVBoxLayout(src_card)
-        sl.setContentsMargins(22, 18, 22, 18)
-        sl.setSpacing(4)
+        return self._settings_scroll_page([card, pcard])
 
-        sec2 = QLabel("Server list source")
-        sec2.setObjectName("sectionLabel")
-        sl.addWidget(sec2)
-        sl.addSpacing(8)
+    def _settings_page_servers(self) -> QWidget:
+        src_card, sl = self._settings_card(
+            "GitHub server list",
+            "Optional — leave this section blank to use the official SyncWatch servers.",
+        )
 
         server_lbl = QLabel("OPTIONAL \u2014 LEAVE BLANK FOR OFFICIAL SERVERS")
         server_lbl.setObjectName("fieldLabel")
@@ -1615,7 +1986,7 @@ class MainWindow(QWidget):
             f"Blank = official ({DEFAULT_REPO})  |  or your-owner/your-repo"
         )
         sl.addWidget(self.s_server_repo)
-        sl.addSpacing(6)
+        sl.addSpacing(8)
 
         server_row = QHBoxLayout()
         server_row.setSpacing(8)
@@ -1637,6 +2008,7 @@ class MainWindow(QWidget):
         path_col.addWidget(self.s_server_path)
         server_row.addLayout(path_col, stretch=2)
         sl.addLayout(server_row)
+        sl.addSpacing(4)
 
         server_hint = QLabel(
             "Leave these fields blank to use the official SyncWatch server "
@@ -1648,121 +2020,43 @@ class MainWindow(QWidget):
         server_hint.setObjectName("infoLabel")
         server_hint.setWordWrap(True)
         sl.addWidget(server_hint)
-        lay.addWidget(src_card)
 
-        # ── Appearance card ──
-        app_card = QFrame()
-        app_card.setObjectName("card")
-        al = QVBoxLayout(app_card)
-        al.setContentsMargins(22, 18, 22, 18)
-        al.setSpacing(4)
+        return self._settings_scroll_page([src_card])
 
-        sec3 = QLabel("Appearance")
-        sec3.setObjectName("sectionLabel")
-        al.addWidget(sec3)
-        al.addSpacing(8)
+    def _switch_settings_cat(self, key: str):
+        cats = {"appearance": 0, "player": 1, "servers": 2}
+        if key not in cats or not hasattr(self, "_settings_stack"):
+            return
+        idx = cats[key]
+        changed = getattr(self, "_settings_cat", None) != key
+        self._settings_cat = key
+        self._settings_stack.setCurrentIndex(idx)
+        for k, (btn, _icon_name) in self._settings_nav_btns.items():
+            self._set_obj_name(btn, "settingsNavBtnActive" if k == key else "settingsNavBtn")
+        titles = {
+            "appearance": (
+                "Appearance & Interface",
+                "Theme, accent color and interface preferences. Changes apply instantly.",
+            ),
+            "player": (
+                "Player & Paths",
+                "Pick which player SyncWatch launches and where its executable lives.",
+            ),
+            "servers": (
+                "GitHub Servers",
+                "Choose where SyncWatch fetches its server list. Leave blank to use the official list.",
+            ),
+        }
+        title, subtitle = titles[key]
+        self._settings_title.setText(title)
+        self._settings_subtitle.setText(subtitle)
+        self._refresh_icon()
+        if changed and not styles.REDUCED_MOTION:
+            fade_in(self._settings_stack.currentWidget(), styles.MOTION_FAST)
 
-        theme_lbl = QLabel("THEME")
-        theme_lbl.setObjectName("fieldLabel")
-        al.addWidget(theme_lbl)
-
-        theme_row = QHBoxLayout()
-        theme_row.setSpacing(8)
-        self.s_theme_dark = QPushButton("\u263E  Dark Mode")
-        self.s_theme_dark.setObjectName("accentBtn")
-        self.s_theme_dark.setCursor(Qt.PointingHandCursor)
-        self.s_theme_dark.setMinimumHeight(38)
-        self.s_theme_dark.clicked.connect(lambda: self._set_theme("dark"))
-        theme_row.addWidget(self.s_theme_dark)
-
-        self.s_theme_light = QPushButton("\u2600  Light Mode")
-        self.s_theme_light.setCursor(Qt.PointingHandCursor)
-        self.s_theme_light.setMinimumHeight(38)
-        self.s_theme_light.clicked.connect(lambda: self._set_theme("light"))
-        theme_row.addWidget(self.s_theme_light)
-        theme_row.addStretch(1)
-        al.addLayout(theme_row)
-        al.addSpacing(10)
-
-        accent_lbl = QLabel("ACCENT")
-        accent_lbl.setObjectName("fieldLabel")
-        al.addWidget(accent_lbl)
-        accent_row = QHBoxLayout()
-        accent_row.setSpacing(8)
-        self._accent_btns = {}
-        for key, info in styles.ACCENT_THEMES.items():
-            btn = QPushButton(info.get("label", key.title()))
-            btn.setObjectName("accentBtn" if key == styles.current_accent() else "plainBtn")
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setMinimumHeight(34)
-            btn.clicked.connect(lambda _=False, n=key: self._apply_accent(n))
-            accent_row.addWidget(btn)
-            self._accent_btns[key] = btn
-        accent_row.addStretch(1)
-        al.addLayout(accent_row)
-        al.addSpacing(10)
-
-        pref_row = QHBoxLayout()
-        pref_row.setSpacing(10)
-        comp_f = QFrame()
-        comp_f.setObjectName("miniCard")
-        cfl = QVBoxLayout(comp_f)
-        cfl.setContentsMargins(10, 8, 10, 8)
-        cfl.setSpacing(5)
-        cl = QLabel("COMPACT MODE")
-        cl.setObjectName("fieldLabel")
-        cfl.addWidget(cl)
-        self._compact_btn = QPushButton("Disabled")
-        self._compact_btn.setObjectName("toggleOn" if self._compact else "toggleOff")
-        self._compact_btn.setCursor(Qt.PointingHandCursor)
-        self._compact_btn.setFixedHeight(30)
-        self._compact_btn.setToolTip("Tighter spacing and smaller server cards")
-        self._compact_btn.clicked.connect(
-            lambda: self._set_compact_mode(not self._compact)
-        )
-        cfl.addWidget(self._compact_btn)
-        pref_row.addWidget(comp_f, stretch=1)
-
-        mot_f = QFrame()
-        mot_f.setObjectName("miniCard")
-        mfl = QVBoxLayout(mot_f)
-        mfl.setContentsMargins(10, 8, 10, 8)
-        mfl.setSpacing(5)
-        ml = QLabel("REDUCED MOTION")
-        ml.setObjectName("fieldLabel")
-        mfl.addWidget(ml)
-        self._motion_btn = QPushButton("Disabled")
-        self._motion_btn.setObjectName("toggleOff")
-        self._motion_btn.setCursor(Qt.PointingHandCursor)
-        self._motion_btn.setFixedHeight(30)
-        self._motion_btn.setToolTip("Disable fades, pulses and card hover animations")
-        self._motion_btn.clicked.connect(
-            lambda: self._set_reduced_motion_mode(not styles.REDUCED_MOTION)
-        )
-        mfl.addWidget(self._motion_btn)
-        pref_row.addWidget(mot_f, stretch=1)
-        al.addLayout(pref_row)
-        al.addSpacing(8)
-
-        shortcuts_btn = QPushButton("View keyboard shortcuts")
-        shortcuts_btn.setObjectName("plainBtn")
-        shortcuts_btn.setCursor(Qt.PointingHandCursor)
-        shortcuts_btn.clicked.connect(self._open_shortcuts)
-        al.addWidget(shortcuts_btn)
-        lay.addWidget(app_card)
-
-        save_btn = QPushButton("Save Settings")
-        save_btn.setObjectName("accentBtn")
-        save_btn.setMinimumHeight(44)
-        save_btn.setFont(QFont("Segoe UI", 12, QFont.Bold))
-        save_btn.setCursor(Qt.PointingHandCursor)
-        save_btn.clicked.connect(self._on_save)
-        lay.addWidget(save_btn)
-        lay.addStretch(1)
-
-        scroll.setWidget(content)
-        outer.addWidget(scroll)
-        return p
+    def _open_settings_category(self, key: str):
+        self._switch(2)
+        self._switch_settings_cat(key)
 
     # ──────────────────────────────────────────────────────
     #  SETTINGS (QSettings)
@@ -1852,16 +2146,53 @@ class MainWindow(QWidget):
         if not hasattr(self, "_accent_btns"):
             return
         active = styles.current_accent()
+        theme = styles.current_theme()
         for key, btn in self._accent_btns.items():
             btn.setObjectName("accentBtn" if key == active else "plainBtn")
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+            hex_c = styles.ACCENT_THEMES.get(key, {}).get(theme, {}).get("ACCENT", styles.ACCENT)
+            btn.setIcon(make_swatch_icon(hex_c, 14))
 
     def _refresh_icon(self):
+        """Re-color every vector icon for the active theme / accent."""
+        if not hasattr(self, "_stack"):
+            return
         if hasattr(self, "_server_refresh_btn"):
             self._server_refresh_btn.setIcon(
                 self._make_refresh_icon(18, styles.BTN_TEXT)
             )
+        if hasattr(self, "_palette_btn"):
+            self._palette_btn.setIcon(make_icon("command", 19, styles.TEXT_DIM))
+        if hasattr(self, "_shortcuts_btn"):
+            self._shortcuts_btn.setIcon(make_icon("keyboard", 19, styles.TEXT_DIM))
+        if hasattr(self, "_settings_btn"):
+            on = self._stack.currentIndex() == 1
+            self._settings_btn.setIcon(
+                make_icon("settings", 18, styles.ACCENT if on else styles.TEXT_DIM)
+            )
+        if hasattr(self, "_settings_nav_btns"):
+            for _key, (btn, icon_name) in self._settings_nav_btns.items():
+                active = btn.objectName() == "settingsNavBtnActive"
+                btn.setIcon(make_icon(icon_name, 18, styles.ACCENT if active else styles.TEXT_DIM))
+        if hasattr(self, "_settings_back_btn"):
+            self._settings_back_btn.setIcon(make_icon("back", 16, styles.TEXT_DIM))
+        if hasattr(self, "_settings_shortcuts_btn"):
+            self._settings_shortcuts_btn.setIcon(make_icon("keyboard", 16, styles.TEXT_DIM))
+        for attr, icon_name in (("s_theme_dark", "moon"), ("s_theme_light", "sun")):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                col = styles.BTN_TEXT if btn.objectName() == "accentBtn" else styles.TEXT
+                btn.setIcon(make_icon(icon_name, 16, col))
+        for attr in ("s_player_vlc", "s_player_mpv"):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                col = styles.BTN_TEXT if btn.objectName() == "accentBtn" else styles.TEXT
+                btn.setIcon(make_icon("player", 16, col))
+        for attr in ("_vlc_browse_btn", "_mpv_browse_btn"):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.setIcon(make_icon("folder", 16, styles.TEXT_DIM))
 
     def _refresh_all_cards_theme(self):
         lay = self._server_list_layout
@@ -1876,16 +2207,8 @@ class MainWindow(QWidget):
         styles.set_theme(name)
         self.setStyleSheet(styles.get_style())
         self._qsettings.setValue("theme", name)
-        if name == "dark":
-            self.s_theme_dark.setObjectName("accentBtn")
-            self.s_theme_light.setObjectName("")
-        else:
-            self.s_theme_dark.setObjectName("")
-            self.s_theme_light.setObjectName("accentBtn")
-        self.s_theme_dark.style().unpolish(self.s_theme_dark)
-        self.s_theme_dark.style().polish(self.s_theme_dark)
-        self.s_theme_light.style().unpolish(self.s_theme_light)
-        self.s_theme_light.style().polish(self.s_theme_light)
+        self._set_obj_name(self.s_theme_dark, "accentBtn" if name == "dark" else "")
+        self._set_obj_name(self.s_theme_light, "accentBtn" if name != "dark" else "")
 
         self._refresh_icon()
         self._refresh_accent_buttons()
@@ -1922,8 +2245,11 @@ class MainWindow(QWidget):
         self._local_store.set_compact_mode(self._compact)
         self.setProperty("compact", self._compact)
         self.setStyleSheet(styles.get_style())
-        self._sidebar.setFixedWidth(204 if self._compact else 232)
-        self._host_form_wrap.setFixedWidth(320 if self._compact else 360)
+        if hasattr(self, "_top_bar"):
+            self._top_bar.setFixedHeight(56 if self._compact else 60)
+        self._host_form_wrap.setFixedWidth(330 if self._compact else 372)
+        if hasattr(self, "_settings_nav"):
+            self._settings_nav.setFixedWidth(184 if self._compact else 220)
         self._refresh_toggle(self._compact_btn, self._compact)
         if self._all_servers:
             self._rebuild_server_cards(
@@ -1983,14 +2309,12 @@ class MainWindow(QWidget):
         """Set the active player (vlc or mpv) and update button highlights."""
         self._player_choice = choice
         if choice == "vlc":
-            self.s_player_vlc.setObjectName("accentBtn")
-            self.s_player_mpv.setObjectName("plainBtn")
+            self._set_obj_name(self.s_player_vlc, "accentBtn")
+            self._set_obj_name(self.s_player_mpv, "plainBtn")
         else:
-            self.s_player_vlc.setObjectName("plainBtn")
-            self.s_player_mpv.setObjectName("accentBtn")
-        for btn in (self.s_player_vlc, self.s_player_mpv):
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
+            self._set_obj_name(self.s_player_vlc, "plainBtn")
+            self._set_obj_name(self.s_player_mpv, "accentBtn")
+        self._refresh_icon()
 
     # ──────────────────────────────────────────────────────
     #  Shortcuts / Command palette / Toasts
@@ -2000,7 +2324,9 @@ class MainWindow(QWidget):
         return [
             ("Ctrl + K", "Open the command palette"),
             ("F5", "Refresh and rescan the server list"),
-            ("Ctrl + 1 / 2 / 3", "Switch between Host, Join and Settings"),
+            ("Ctrl + 1", "Main screen — focus Room setup"),
+            ("Ctrl + 2", "Main screen — jump to the Room invite token"),
+            ("Ctrl + 3", "Open Settings"),
             ("Ctrl + F", "Focus the server search field"),
             ("Ctrl + Shift + F", "Toggle the favorites-only server filter"),
             ("Ctrl + ,", "Open Settings"),
@@ -2049,15 +2375,27 @@ class MainWindow(QWidget):
 
     def _open_command_palette(self):
         cmds = [
-            {"title": "Host a room", "subtitle": "Pick a server and create a watch party",
-             "keywords": "host create server new", "hint": "Ctrl+1",
-             "callback": lambda: self._switch(0)},
-            {"title": "Join a room", "subtitle": "Enter with an invite token",
+            {"title": "Host a room", "subtitle": "Set up a watch party on the selected server",
+             "keywords": "host create server new room setup", "hint": "Ctrl+1",
+             "callback": self._focus_host_setup},
+            {"title": "Join a room", "subtitle": "Paste an invite token in the Room invite card",
              "keywords": "join enter invite token", "hint": "Ctrl+2",
              "callback": lambda: self._switch(1)},
-            {"title": "Settings", "subtitle": "Player, server source and appearance",
+            {"title": "Settings", "subtitle": "Appearance, player paths and GitHub server source",
              "keywords": "settings preferences options config", "hint": "Ctrl+3",
              "callback": lambda: self._switch(2)},
+            {"title": "Appearance & UI settings",
+             "subtitle": "Theme, accent color, compact mode and motion",
+             "keywords": "appearance interface theme accent compact motion ui",
+             "callback": lambda: self._open_settings_category("appearance")},
+            {"title": "Player & path settings",
+             "subtitle": "Default player and VLC / MPV executable paths",
+             "keywords": "player vlc mpv path executable browse",
+             "callback": lambda: self._open_settings_category("player")},
+            {"title": "GitHub server settings",
+             "subtitle": "Official server list or your own GitHub source",
+             "keywords": "github server source repo branch json list",
+             "callback": lambda: self._open_settings_category("servers")},
             {"title": "Refresh server list", "subtitle": "Re-fetch and rescan latency",
              "keywords": "refresh reload rescan servers", "hint": "F5",
              "callback": lambda: self._refresh_server_list(force=True)},
@@ -2065,11 +2403,11 @@ class MainWindow(QWidget):
              "keywords": "search find filter servers", "hint": "Ctrl+F",
              "callback": self._focus_server_search},
             {"title": "Toggle favorites-only filter",
-             "subtitle": "Show only pinned servers on the Host page",
+             "subtitle": "Show only pinned servers in the server list",
              "keywords": "favorite star pinned filter", "hint": "Ctrl+Shift+F",
              "callback": self._toggle_favorite_filter},
             {"title": "Paste invite token from clipboard",
-             "subtitle": "Open Join and paste what\u2019s on your clipboard",
+             "subtitle": "Paste what\u2019s on your clipboard into Room invite",
              "keywords": "paste clipboard join token",
              "callback": self._cmd_paste_token},
             {"title": "Toggle compact mode",
