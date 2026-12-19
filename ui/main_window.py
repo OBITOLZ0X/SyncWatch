@@ -25,7 +25,8 @@ from PySide6.QtGui import (
 )
 
 from . import styles
-from .icons import make_icon, make_swatch_icon
+from .icons import make_app_icon_pixmap, make_icon, make_swatch_icon
+from .win_utils import hide_from_taskbar
 from .room_window import RoomWindow
 from .widgets import (
     LocalStore, ToastManager, SparklineWidget, ElidedLabel, attach_hover_lift,
@@ -551,6 +552,9 @@ class MainWindow(QWidget):
 
     def __init__(self):
         super().__init__()
+        # Tool window: keeps SyncWatch out of the taskbar and removes the
+        # title-bar icon while keeping the native frame (drag / close).
+        self.setWindowFlag(Qt.Tool, True)
         self.setWindowTitle("SyncWatch")
         self.setMinimumSize(900, 620)
         self.resize(1140, 760)
@@ -601,6 +605,10 @@ class MainWindow(QWidget):
         if self._stack.currentIndex() == 0 and not self._all_servers:
             QTimer.singleShot(0, lambda: self._refresh_server_list())
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, lambda: hide_from_taskbar(self))
+
     # ──────────────────────────────────────────────────────
     #  UI
     # ──────────────────────────────────────────────────────
@@ -639,6 +647,12 @@ class MainWindow(QWidget):
         # Brand block
         brand_row = QHBoxLayout()
         brand_row.setSpacing(10)
+        mark = QLabel()
+        mark.setObjectName("brandMark")
+        mark.setFixedSize(38, 38)
+        mark.setAlignment(Qt.AlignCenter)
+        mark.setPixmap(make_app_icon_pixmap(38))
+        brand_row.addWidget(mark)
         title_col = QVBoxLayout()
         title_col.setSpacing(0)
         title_col.setContentsMargins(0, 0, 0, 0)

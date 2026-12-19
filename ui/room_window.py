@@ -32,6 +32,7 @@ from .widgets import (
     ShortcutsOverlay, RoomSettingsDialog, fade_in, pulse,
 )
 from core.paths import get_gif_cache_dir
+from .win_utils import hide_from_taskbar
 
 log = logging.getLogger(__name__)
 
@@ -163,6 +164,8 @@ class RoomWindow(QWidget):
         features_enabled: bool = False,
     ):
         super().__init__()
+        # Tool window: keep the room window out of the taskbar too.
+        self.setWindowFlag(Qt.Tool, True)
         self._client = client
         self._vlc = vlc
         self._is_host = is_host
@@ -269,6 +272,10 @@ class RoomWindow(QWidget):
         self._update_ready_all_btn()
         self._update_chat_muted_ui()
         self._update_telemetry_tooltip()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, lambda: hide_from_taskbar(self))
 
     # ══════════════════════════════════════════════════════
     #  UI

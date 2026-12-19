@@ -5,6 +5,16 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.4] - 2026-12-19
+
+### Changed
+- Restored the app icon in the main window's top-bar brand block (next to `SyncWatch`)
+- Removed the app's taskbar button and title-bar icon: the main and room windows are now Windows tool windows (`ui/win_utils.py` calls `ITaskbarList::DeleteTab` on show so Windows 11 does not re-add a taskbar button), while the native frame is kept for dragging and closing
+- The taskbar icon referenced in the first report was the app's taskbar button, not the in-app brand icon
+
+### Compatibility
+- Assets/UI-only release: no protocol, Worker, or server code changes (`server/server.py` and `server host/server.py` remain byte-identical) and no new server requests are introduced
+
 ## [2.6.3] - 2026-12-19
 
 ### Changed
