@@ -5,6 +5,15 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.2] - 2026-12-19
+
+### Changed
+- Adopt the provided dark gradient app icon (play button + sync arrows) across `SyncWatch.ico`, `SyncWatch.png`, `assets/icon*.png`, `assets/icon.ico`, `server/SyncWatch.ico` and `server host/SyncWatch.ico`; this replaces the mono tile used in 2.6.1
+- Top-bar brand tile now loads the real app icon (`make_app_icon_pixmap`, resolved from the bundled `SyncWatch.ico`) so the window and GitHub logo match exactly; the in-code mono mark remains only as a fallback when the icon file is missing
+
+### Compatibility
+- Assets/UI-only release: no protocol, Worker, or server code changes (`server/server.py` and `server host/server.py` remain byte-identical) and no new server requests are introduced
+
 ## [2.6.1] - 2026-12-19
 
 ### Changed

@@ -25,7 +25,7 @@ from PySide6.QtGui import (
 )
 
 from . import styles
-from .icons import make_icon, make_logo_pixmap, make_swatch_icon
+from .icons import make_app_icon_pixmap, make_icon, make_swatch_icon
 from .room_window import RoomWindow
 from .widgets import (
     LocalStore, ToastManager, SparklineWidget, ElidedLabel, attach_hover_lift,
@@ -643,7 +643,7 @@ class MainWindow(QWidget):
         mark.setObjectName("brandMark")
         mark.setFixedSize(38, 38)
         mark.setAlignment(Qt.AlignCenter)
-        mark.setPixmap(make_logo_pixmap(38))
+        mark.setPixmap(make_app_icon_pixmap(38))
         brand_row.addWidget(mark)
         title_col = QVBoxLayout()
         title_col.setSpacing(0)

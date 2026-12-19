@@ -53,6 +53,15 @@ def get_settings_path() -> str:
     return os.path.join(get_data_dir(), "settings.ini")
 
 
+def get_icon_path() -> str:
+    """Path to the bundled SyncWatch.ico (dev tree or frozen _MEIPASS)."""
+    if getattr(sys, "frozen", False):
+        base = sys._MEIPASS
+    else:
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, "SyncWatch.ico")
+
+
 def get_log_dir() -> str:
     d = os.path.join(get_data_dir(), "logs")
     os.makedirs(d, exist_ok=True)

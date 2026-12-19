@@ -31,7 +31,7 @@ from core.lazy_compat import install as _install_lazy_compat
 
 _install_lazy_compat()
 
-from core.paths import get_log_path
+from core.paths import get_log_path, get_icon_path
 
 # Configure logging — file (always in _data/logs/) + console
 _log_handlers: list[logging.Handler] = [logging.StreamHandler()]
@@ -57,11 +57,7 @@ from ui import styles
 
 def _icon_path() -> str:
     """Resolve the application icon path for both dev and frozen builds."""
-    if getattr(sys, "frozen", False):
-        base = sys._MEIPASS
-    else:
-        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(base, "SyncWatch.ico")
+    return get_icon_path()
 
 
 def main():

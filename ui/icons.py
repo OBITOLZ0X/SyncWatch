@@ -1,10 +1,13 @@
 """In-code vector icons drawn with QPainter (no external assets or deps)."""
 import math
+import os
 
 from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import (
     QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
 )
+
+from core.paths import get_icon_path
 
 LOGO_BG = "#F5F5F5"
 LOGO_FG = "#0B0B0C"
@@ -96,6 +99,25 @@ def make_logo_pixmap(logical_size: int, dpr: float = 0.0) -> QPixmap:
     pix = QPixmap.fromImage(make_logo_image(px, supersample=4))
     pix.setDevicePixelRatio(dpr)
     return pix
+
+
+def make_app_icon_pixmap(logical_size: int) -> QPixmap:
+    """High-DPI pixmap of the real app icon (falls back to the mono mark)."""
+    size = max(8, int(logical_size))
+    icon_file = get_icon_path()
+    if os.path.isfile(icon_file):
+        icon = QIcon(icon_file)
+        if not icon.isNull():
+            from PySide6.QtWidgets import QApplication
+            app = QApplication.instance()
+            dpr = float(app.devicePixelRatio()) if app is not None else 1.0
+            dpr = max(2.0, dpr)
+            px = max(8, int(round(size * dpr)))
+            pix = icon.pixmap(px, px)
+            if not pix.isNull():
+                pix.setDevicePixelRatio(dpr)
+                return pix
+    return make_logo_pixmap(size)
 
 
 def make_swatch_icon(color_str: str, size: int = 14) -> QIcon:
