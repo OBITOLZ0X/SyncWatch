@@ -312,6 +312,12 @@ QPushButton#accentBtn:disabled {{
     color: {TEXT_MUTED};
     border-color: {BORDER};
 }}
+/* Compact fixed-height action buttons (e.g. Ready All / Mute All) keep the
+   default 8px vertical padding from clipping descenders at 28-30px height. */
+QPushButton#accentBtn[compactAction="true"],
+QPushButton#dangerBtn[compactAction="true"] {{
+    padding: 0px 10px;
+}}
 
 QPushButton#plainBtn {{
     background-color: {BG_OVERLAY};

@@ -5,6 +5,15 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.7] - 2026-12-20
+
+### Fixed
+- Removed the stray "S" brand mark from the room window header so the room title sits cleanly at the left
+- Fixed clipped text on fixed-height action buttons in the room window: the "Ready All" label no longer loses the descender of its "y" and "Mute All" renders cleanly (`compactAction` padding rule in `ui/styles.py`)
+
+### Compatibility
+- Assets/UI-only release: no protocol, Worker, or server code changes (`server/server.py` and `server host/server.py` remain byte-identical) and no new server requests are introduced
+
 ## [2.6.6] - 2026-12-19
 
 ### Changed

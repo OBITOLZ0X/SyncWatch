@@ -295,12 +295,6 @@ class RoomWindow(QWidget):
         head_row = QHBoxLayout()
         head_row.setSpacing(10)
 
-        brand_mark = QLabel("S")
-        brand_mark.setObjectName("brandMark")
-        brand_mark.setFixedSize(30, 30)
-        brand_mark.setAlignment(Qt.AlignCenter)
-        head_row.addWidget(brand_mark)
-
         self._room_lbl = QLabel(self._room_name)
         self._room_lbl.setObjectName("roomTitle")
         head_row.addWidget(self._room_lbl)
@@ -434,6 +428,7 @@ class RoomWindow(QWidget):
 
         self._ready_all_btn = QPushButton("Ready All")
         self._ready_all_btn.setObjectName("accentBtn")
+        self._ready_all_btn.setProperty("compactAction", True)
         self._ready_all_btn.setCursor(Qt.PointingHandCursor)
         self._ready_all_btn.setFixedHeight(30)
         self._ready_all_btn.setToolTip("Toggle Ready for every participant")
@@ -483,6 +478,7 @@ class RoomWindow(QWidget):
         # Host-only buttons (always created but visibility controlled by _is_host)
         self._mute_btn = QPushButton("Mute All")
         self._mute_btn.setObjectName("accentBtn")
+        self._mute_btn.setProperty("compactAction", True)
         self._mute_btn.setCursor(Qt.PointingHandCursor)
         self._mute_btn.setFixedHeight(28)
         self._mute_btn.setFixedWidth(110)
