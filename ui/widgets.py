@@ -775,6 +775,7 @@ class SyncHealthPanel(QFrame):
         self.setObjectName("healthCard")
         self._metrics = {
             "drift": 0.0, "rtt": 0.0, "offset": 0.0, "seq": 0,
+            "live_rtt": None, "live_offset": None,
             "paused": True, "proto": 2, "connected": False,
         }
         lay = QVBoxLayout(self)
@@ -823,9 +824,11 @@ class SyncHealthPanel(QFrame):
         lay.addLayout(grid)
 
     def set_metrics(self, *, drift=None, rtt=0.0, offset=0.0, seq=0,
-                    paused=True, proto=2, connected=True):
+                    paused=True, proto=2, connected=True,
+                    live_rtt=None, live_offset=None):
         self._metrics = {
             "drift": drift, "rtt": rtt, "offset": offset, "seq": seq,
+            "live_rtt": live_rtt, "live_offset": live_offset,
             "paused": paused, "proto": proto, "connected": connected,
         }
         self._render()
@@ -858,13 +861,19 @@ class SyncHealthPanel(QFrame):
             drift_clr = styles.GREEN if ad < 0.25 else (styles.YELLOW if ad < 1.5 else styles.RED)
         self._set_metric("drift", drift_txt, drift_clr)
 
-        # RTT
+        # RTT (show the latest live sample; quality still uses the best RTT)
         rtt = m.get("rtt", 0.0) or 0.0
-        self._set_metric("rtt", f"{int(round(float(rtt)))} ms" if rtt else "--", q_color if connected else styles.TEXT_MUTED)
+        shown_rtt = m.get("live_rtt")
+        if shown_rtt is None:
+            shown_rtt = rtt
+        self._set_metric("rtt", f"{int(round(float(shown_rtt)))} ms" if shown_rtt else "--", q_color if connected else styles.TEXT_MUTED)
 
-        # Offset
+        # Offset (latest live sample, falling back to the sync estimate)
         offset = m.get("offset", 0.0) or 0.0
-        self._set_metric("offset", f"{float(offset):+.0f} ms", styles.TEXT)
+        shown_offset = m.get("live_offset")
+        if shown_offset is None:
+            shown_offset = offset
+        self._set_metric("offset", f"{float(shown_offset):+.0f} ms", styles.TEXT)
 
         # Seq / protocol
         seq = int(m.get("seq", 0) or 0)

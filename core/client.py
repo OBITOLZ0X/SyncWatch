@@ -77,6 +77,10 @@ class SyncClient(QObject):
         self._clock_samples: deque = deque(maxlen=_CLOCK_SAMPLES)
         self._clock_offset_ms = 0.0
         self._rtt_ms = 0.0
+        # Latest raw clock sample (display/telemetry only; the smoothed
+        # lowest-RTT sample above remains the value used for sync scheduling).
+        self._last_rtt_ms = 0.0
+        self._last_clock_offset_ms = 0.0
 
         # Outgoing batching (v2 servers only)
         self._outbox: list = []
@@ -135,6 +139,8 @@ class SyncClient(QObject):
         self._clock_samples.clear()
         self._clock_offset_ms = 0.0
         self._rtt_ms = 0.0
+        self._last_rtt_ms = 0.0
+        self._last_clock_offset_ms = 0.0
         self._outbox = []
         self._flush_handle = None
         try:
@@ -211,6 +217,8 @@ class SyncClient(QObject):
         if rtt < 0 or rtt > 60000:
             return
         offset = server_ts + rtt / 2.0 - recv_ms
+        self._last_rtt_ms = float(rtt)
+        self._last_clock_offset_ms = float(offset)
         self._clock_samples.append((rtt, offset))
         # The lowest-RTT sample is least distorted by queueing delay.
         best_rtt, best_offset = min(self._clock_samples, key=lambda item: item[0])
@@ -255,6 +263,8 @@ class SyncClient(QObject):
         data.update({
             "rtt_ms": round(self._rtt_ms, 1),
             "clock_offset_ms": round(self._clock_offset_ms, 1),
+            "sample_rtt_ms": round(self._last_rtt_ms, 1),
+            "sample_clock_offset_ms": round(self._last_clock_offset_ms, 1),
             "proto": self._proto_version,
             "caps": sorted(self._server_caps),
         })

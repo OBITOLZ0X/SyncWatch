@@ -189,6 +189,8 @@ class RoomWindow(QWidget):
         self._invite_dialog = None
         self._right_tab = 0
         self._activity_entries: list = []
+        self._activity_sources: list = []
+        self._activity_mono: list = []
         self._last_activity_text = ""
         self._last_activity_ts = 0.0
         self._session_started_at = time.monotonic()
@@ -765,25 +767,147 @@ class RoomWindow(QWidget):
             pass
         return None
 
+    _ACTIVITY_STOPWORDS = frozenset({
+        "the", "a", "an", "is", "are", "was", "were", "to", "of", "for",
+        "as", "by", "be", "in", "on", "at", "and", "or", "it", "their",
+        "them", "they", "this", "that", "with", "has", "have", "had",
+        "now", "new", "your", "my", "me", "we", "our", "from", "into",
+        "then", "than", "but", "so", "if", "else", "will", "can", "just",
+        "got", "up", "out", "everyone", "not", "no", "longer",
+        "never", "without",
+    })
+    _ACTIVITY_NEG_RE = re.compile(r"\b(?:not|no longer|never|without)\b")
+    _ACTIVITY_JOIN_RE = re.compile(r"\b(?:join|joined|joins)\b")
+    _ACTIVITY_LEAVE_RE = re.compile(r"\b(?:left|leave|leaves)\b")
+    _ACTIVITY_YOU_RE = re.compile(r"\byou(?:'re|'ve|'ll|'d|r)?\b|\byour\b")
+    _ACTIVITY_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+    def _activity_normalize(self, text: str) -> str:
+        low = (text or "").lower()
+        me = (getattr(self, "_username", "") or "").lower()
+        if me:
+            low = self._ACTIVITY_YOU_RE.sub(me, low)
+        return low
+
+    def _activity_tokens(self, text: str) -> set:
+        return {
+            tok for tok in self._ACTIVITY_TOKEN_RE.findall(self._activity_normalize(text))
+            if len(tok) > 1 and tok not in self._ACTIVITY_STOPWORDS
+        }
+
+    _ACTIVITY_SHARED_LOCAL_PREFIXES = (
+        "playback ", "all users ", "seeked ", "chat was ", "host ",
+    )
+
+    def _activity_actors(self, text: str, source: str = "system") -> set:
+        """Known room usernames explicitly mentioned in *text*.
+
+        Local events without an explicit username are attributed to this
+        client unless they describe shared playback/room state.
+        """
+        norm = self._activity_normalize(text)
+        words = set(self._ACTIVITY_TOKEN_RE.findall(norm))
+        known = {str(u).lower() for u in getattr(self, "_users", {})}
+        me = str(getattr(self, "_username", "") or "").lower()
+        host = str(getattr(self, "_host_username", "") or "").lower()
+        for name in (me, host):
+            if name:
+                known.add(name)
+        actors = words & known
+        if (not actors and source == "local" and me
+                and not norm.lstrip().startswith(self._ACTIVITY_SHARED_LOCAL_PREFIXES)):
+            actors = {me}
+        return actors
+
+    @staticmethod
+    def _activity_is_negated(text: str) -> bool:
+        return bool(RoomWindow._ACTIVITY_NEG_RE.search((text or "").lower()))
+
+    def _activity_matches(self, a: str, b: str, a_source: str = "system",
+                          b_source: str = "local") -> bool:
+        """True when two activity lines describe the same event."""
+        if self._activity_is_negated(a) != self._activity_is_negated(b):
+            return False
+        la, lb = (a or "").lower(), (b or "").lower()
+        if ((self._ACTIVITY_JOIN_RE.search(la) and self._ACTIVITY_LEAVE_RE.search(lb))
+                or (self._ACTIVITY_LEAVE_RE.search(la) and self._ACTIVITY_JOIN_RE.search(lb))):
+            return False
+        aa = self._activity_actors(a, a_source)
+        ab = self._activity_actors(b, b_source)
+        if aa and ab and not (aa & ab):
+            return False
+        ta, tb = self._activity_tokens(a), self._activity_tokens(b)
+        if not ta or not tb:
+            return False
+        return len(ta & tb) >= 2
+
     def _log_activity(self, text: str, kind: str = "info", *,
                       toast: bool = False, toast_kind: str | None = None,
-                      duration: int = 2000, title: str | None = None):
-        """Append a local-only entry to the activity feed (never sent)."""
+                      duration: int = 2000, title: str | None = None,
+                      source: str = "local"):
+        """Append a local-only entry to the activity feed (never sent).
+
+        *source* is "local" for events produced by this client's state
+        handlers and "system" for server "System" chat broadcasts.  When both
+        report the same event within a few seconds, only one line is kept
+        (local wording wins).
+        """
         if not text:
             return
         kind = (kind or "info").lower()
+        source = "system" if source == "system" else "local"
         now = time.monotonic()
         if (
             text == self._last_activity_text
             and (now - self._last_activity_ts) < 1.2
         ):
+            if toast:
+                self._toast(text, toast_kind or kind, duration, title)
             return
+
+        # Cross-source duplicate suppression (server System vs local events).
+        other_source = "local" if source == "system" else "system"
+        matched = []
+        for i in range(len(self._activity_entries) - 1, -1, -1):
+            try:
+                if now - self._activity_mono[i] > 3.0:
+                    break
+            except IndexError:
+                break
+            if self._activity_sources[i] != other_source:
+                continue
+            if self._activity_matches(
+                text, self._activity_entries[i][1],
+                source, self._activity_sources[i],
+            ):
+                matched.append(i)
+        if matched:
+            if source == "system":
+                if toast:
+                    self._toast(text, toast_kind or kind, duration, title)
+                return
+            for i in matched:
+                try:
+                    self._activity_entries.pop(i)
+                    self._activity_sources.pop(i)
+                    self._activity_mono.pop(i)
+                except IndexError:
+                    pass
+            try:
+                self._render_activity_feed()
+            except Exception:
+                pass
+
         self._last_activity_text = text
         self._last_activity_ts = now
         ts = datetime.now().strftime("%H:%M")
         self._activity_entries.append((ts, text, kind))
+        self._activity_sources.append(source)
+        self._activity_mono.append(now)
         if len(self._activity_entries) > 200:
             self._activity_entries = self._activity_entries[-200:]
+            self._activity_sources = self._activity_sources[-200:]
+            self._activity_mono = self._activity_mono[-200:]
         try:
             self.activity_box.append(self._activity_html(ts, text, kind))
             self.activity_box.moveCursor(QTextCursor.End)
@@ -899,6 +1023,8 @@ class RoomWindow(QWidget):
                 drift=drift,
                 rtt=float(snap.get("rtt_ms", 0.0) or 0.0),
                 offset=float(snap.get("clock_offset_ms", 0.0) or 0.0),
+                live_rtt=snap.get("sample_rtt_ms"),
+                live_offset=snap.get("sample_clock_offset_ms"),
                 seq=int(self._timeline_seq or 0),
                 paused=bool(self._timeline_paused),
                 proto=int(snap.get("proto", 2 if self._is_v2_timeline() else 1) or 1),
@@ -1239,18 +1365,19 @@ class RoomWindow(QWidget):
             snap = {}
         if not isinstance(snap, dict):
             snap = {}
-        drift = 0.0
+        drift = None
         if self._vlc.connected and self._file_loaded and self._is_v2_timeline():
             try:
                 drift = self._vlc.position - self._timeline_target_ms()
             except Exception:
-                drift = 0.0
+                drift = None
         lines = [
             "SyncWatch diagnostics (local only)",
             f"Protocol: v{snap.get('proto', 1)}  caps: {','.join(snap.get('caps', [])) or '-'}",
-            f"Clock RTT: {snap.get('rtt_ms', 0)} ms  offset: {snap.get('clock_offset_ms', 0)} ms",
+            f"Clock RTT: best {snap.get('rtt_ms', 0)} ms / last {snap.get('sample_rtt_ms', 0)} ms  "
+            f"offset: best {snap.get('clock_offset_ms', 0)} ms / last {snap.get('sample_clock_offset_ms', 0)} ms",
             f"Sync seq: {self._timeline_seq}  state: {'paused' if self._timeline_paused else 'playing'}",
-            f"Drift: {drift:+.2f} s  rate: {self._rate_applied:.3f}",
+            f"Drift: {drift:+.2f} s  rate: {self._rate_applied:.3f}" if drift is not None else "Drift: --",
             f"Messages in/out: {snap.get('messages_in', 0)}/{snap.get('messages_out', 0)}  "
             f"batches: {snap.get('batches_in', 0)}/{snap.get('batches_out', 0)}",
         ]
@@ -1603,7 +1730,20 @@ class RoomWindow(QWidget):
             pass
 
     def _soft_drift_check(self):
-        """Local-only soft drift correction against the v2 timeline."""
+        """Local-only soft drift correction against the v2 timeline.
+
+        Also refreshes the Sync Health panel every tick (even while paused or
+        before a file is loaded) so its values stay live instead of frozen.
+        """
+        try:
+            self._soft_drift_check_inner()
+        finally:
+            try:
+                self._update_telemetry_tooltip()
+            except Exception:
+                pass
+
+    def _soft_drift_check_inner(self):
         if not self._is_v2_timeline():
             return
         if self._telemetry_enabled and self._vlc.connected and self._file_loaded:
@@ -1653,11 +1793,13 @@ class RoomWindow(QWidget):
             self._apply_soft_rate(drift)
         elif abs(drift) < 0.1:
             self._reset_player_rate()
-        self._update_telemetry_tooltip()
 
     def _on_chat_received(self, username: str, message: str):
         if username == "System":
-            self._sys_msg(message)
+            # Server system notices belong to the Activity feed, not Chat.
+            self._log_activity(
+                message, self._system_msg_kind(message), source="system"
+            )
             if self._vlc.connected and any(
                 kw in message for kw in ("paused", "resumed", "seeked", "left the room")
             ):
@@ -2183,26 +2325,46 @@ class RoomWindow(QWidget):
     # ══════════════════════════════════════════════════════
 
     def _chat_msg(self, username: str, message: str):
+        """Append a user chat message (text or GIF caption) to the Chat tab."""
         ts = datetime.now().strftime("%H:%M")
         name_clr = styles.COLOR_HOST if username == self._host_username else styles.TEXT
-        html = (
+        html_msg = html.escape(message)
+        html_user = html.escape(username)
+        row = (
             f'<span style="color:{styles.TEXT_DIM};">[{ts}]</span> '
-            f'<span style="color:{name_clr};font-weight:bold;">{username}:</span> '
-            f'<span style="color:{styles.TEXT};">{message}</span>'
+            f'<span style="color:{name_clr};font-weight:bold;">{html_user}:</span> '
+            f'<span style="color:{styles.TEXT};">{html_msg}</span>'
         )
-        self.chat_box.append(html)
+        self.chat_box.append(row)
         self.chat_box.moveCursor(QTextCursor.End)
 
     def _sys_msg(self, message: str, colour: str = None):
-        if colour is None:
-            colour = styles.TEXT_DIM
-        ts = datetime.now().strftime("%H:%M")
-        html = (
-            f'<span style="color:{styles.TEXT_DIM};">[{ts}]</span> '
-            f'<span style="color:{colour};font-style:italic;">\u2699 {message}</span>'
-        )
-        self.chat_box.append(html)
-        self.chat_box.moveCursor(QTextCursor.End)
+        """Route a system message to the Activity tab (never to Chat)."""
+        kind = "info"
+        if colour == styles.GREEN:
+            kind = "success"
+        elif colour == styles.RED:
+            kind = "error"
+        elif colour == styles.YELLOW:
+            kind = "warning"
+        self._log_activity(message, kind, source="system")
+
+    @staticmethod
+    def _system_msg_kind(message: str) -> str:
+        low = (message or "").lower()
+        if any(k in low for k in (
+            "no longer", "not ready", "paused", "left ", "closed",
+            "disabled", "kicked", "stopped",
+        )):
+            return "warning"
+        if any(k in low for k in (
+            "resumed", "started", "unmuted", "joined", "loaded",
+            "enabled", "new host", "changed their file",
+        )):
+            return "success"
+        if re.search(r"\bmuted\b", low):
+            return "warning"
+        return "info"
 
     # ══════════════════════════════════════════════════════
     #  GIF SUPPORT

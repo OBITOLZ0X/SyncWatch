@@ -5,6 +5,22 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.10] - 2026-12-20
+
+### Changed
+- Chat tab now shows only user messages and GIFs; all system events (join/leave, ready/not ready, play/pause/seek, file loaded/changed, host and permission changes, chat mute, connection/error notices) are routed to the **Activity** tab
+- Server `System` broadcasts and local event logs for the same action (for example a user joining or playback pausing) are deduplicated into a single Activity line
+- User messages in Chat are now HTML-escaped so characters like `<` or `&` render literally
+
+### Fixed
+- Sync Health panel values (DRIFT, RTT, CLOCK OFFSET, SEQ) now update live instead of appearing frozen:
+  - DRIFT refreshes every second while connected and shows `--` when no file is playing/loaded
+  - RTT and CLOCK OFFSET display the latest live clock sample from existing heartbeat/PONG traffic (no extra server requests), while sync quality still uses the lowest-RTT estimate
+  - SEQ updates from the v2 timeline and the panel refreshes every tick even while paused
+
+### Compatibility
+- No protocol, Worker, or server code changes (`server/server.py` and `server host/server.py` remain byte-identical) and no new server requests are introduced
+
 ## [2.6.9] - 2026-12-20
 
 ### Fixed
