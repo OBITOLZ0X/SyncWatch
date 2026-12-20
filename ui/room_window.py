@@ -317,8 +317,11 @@ class RoomWindow(QWidget):
         self._invite_btn = QPushButton("\u2709  Invite")
         self._invite_btn.setObjectName("inviteBtn")
         self._invite_btn.setCursor(Qt.PointingHandCursor)
-        self._invite_btn.setToolTip("Invite people with a QR code and copyable text (Ctrl+I)")
+        self._invite_btn.setToolTip("Invite people \u2014 shows the room token, password and a QR code (Ctrl+I)")
         self._invite_btn.clicked.connect(self._open_invite_dialog)
+        self._invite_btn.setVisible(
+            bool(self._public_url) and (self._is_host or self._share_info)
+        )
         head_row.addWidget(self._invite_btn)
 
         self._shortcuts_btn = QPushButton("?")
@@ -339,71 +342,6 @@ class RoomWindow(QWidget):
         self._settings_btn.clicked.connect(self._open_settings_dialog)
         head_row.addWidget(self._settings_btn)
         top_lay.addLayout(head_row)
-
-        # Share row: token + password (host always sees; guests only if share_info)
-        show_token = bool(self._public_url) and (self._is_host or self._share_info)
-        show_pw = bool(self._password) and (self._is_host or self._share_info)
-
-        self._share_bar = QWidget()
-        self._share_bar.setObjectName("shareBar")
-        self._share_bar.setStyleSheet(
-            "QWidget#shareBar { background: transparent; border: none; }"
-        )
-        share_lay = QHBoxLayout(self._share_bar)
-        share_lay.setContentsMargins(0, 0, 0, 0)
-        share_lay.setSpacing(8)
-
-        self._token_lbl = QLabel("TOKEN")
-        self._token_lbl.setObjectName("tinyLabel")
-        share_lay.addWidget(self._token_lbl)
-
-        self.token_display = QLineEdit(self._public_url)
-        self.token_display.setReadOnly(True)
-        self.token_display.setAcceptDrops(False)
-        self.token_display.setFont(QFont("Cascadia Mono", 9))
-        self.token_display.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.token_display.setMinimumHeight(34)
-        self.token_display.setToolTip("Room join token")
-        share_lay.addWidget(self.token_display, stretch=1)
-
-        self._copy_token_btn = QPushButton("Copy Token")
-        self._copy_token_btn.setObjectName("plainBtn")
-        self._copy_token_btn.setCursor(Qt.PointingHandCursor)
-        self._copy_token_btn.setToolTip("Copy the room token to the clipboard (Ctrl+Shift+C)")
-        self._copy_token_btn.clicked.connect(self._copy_token)
-        share_lay.addWidget(self._copy_token_btn)
-
-        self._pw_lbl = QLabel("PASSWORD")
-        self._pw_lbl.setObjectName("tinyLabel")
-        share_lay.addWidget(self._pw_lbl)
-
-        self.pw_display = QLineEdit(self._password)
-        self.pw_display.setReadOnly(True)
-        self.pw_display.setAcceptDrops(False)
-        self.pw_display.setEchoMode(QLineEdit.Password)
-        self.pw_display.setFixedWidth(96)
-        self.pw_display.setMinimumHeight(34)
-        share_lay.addWidget(self.pw_display)
-
-        self._copy_pw_btn = QPushButton("Copy")
-        self._copy_pw_btn.setObjectName("plainBtn")
-        self._copy_pw_btn.setCursor(Qt.PointingHandCursor)
-        self._copy_pw_btn.setToolTip("Copy the room password")
-        self._copy_pw_btn.clicked.connect(self._copy_password)
-        share_lay.addWidget(self._copy_pw_btn)
-
-        self._pw_btn = QPushButton("Show")
-        self._pw_btn.setObjectName("plainBtn")
-        self._pw_btn.setFixedSize(68, 34)
-        self._pw_btn.setCursor(Qt.PointingHandCursor)
-        self._pw_btn.clicked.connect(self._toggle_password_visibility)
-        share_lay.addWidget(self._pw_btn)
-
-        self._share_bar.setVisible(show_token or show_pw)
-        self._set_token_visible(show_token)
-        self._set_password_visible(show_pw)
-        self._share_bar.setVisible(show_token or show_pw)
-        top_lay.addWidget(self._share_bar)
         root.addWidget(top)
 
         # ── Splitter ──
@@ -663,7 +601,6 @@ class RoomWindow(QWidget):
             bind("Ctrl+R", self._toggle_ready),
             bind("Ctrl+1", lambda: self._set_right_tab(0)),
             bind("Ctrl+2", lambda: self._set_right_tab(1)),
-            bind("Ctrl+Shift+C", self._copy_token),
             bind("Ctrl+,", self._open_settings_dialog),
         ]
 
@@ -778,11 +715,10 @@ class RoomWindow(QWidget):
 
     def _shortcuts_list(self):
         return [
-            ("Ctrl + I", "Open the invite sheet (QR code + copy)"),
+            ("Ctrl + I", "Open the invite sheet (token, password, QR code)"),
             ("Ctrl + L", "Load a media file"),
             ("Ctrl + R", "Toggle Ready"),
             ("Ctrl + 1 / 2", "Switch between Chat and Activity"),
-            ("Ctrl + Shift + C", "Copy the room token"),
             ("Ctrl + ,", "Open Room Settings (theme, player, paths)"),
             ("F1", "Show this keyboard shortcuts sheet"),
             ("Ctrl + K", "Open the command palette (main window)"),
@@ -813,33 +749,10 @@ class RoomWindow(QWidget):
         except Exception as exc:
             log.debug("Invite dialog failed: %s", exc)
 
-    def _set_token_visible(self, visible: bool):
-        visible = bool(visible)
-        for w in (
-            getattr(self, "_token_lbl", None),
-            getattr(self, "token_display", None),
-            getattr(self, "_copy_token_btn", None),
-            getattr(self, "_invite_btn", None),
-        ):
-            if w is not None:
-                w.setVisible(visible)
-        bar = getattr(self, "_share_bar", None)
-        if bar is not None and visible:
-            bar.setVisible(True)
-
-    def _set_password_visible(self, visible: bool):
-        visible = bool(visible)
-        for w in (
-            getattr(self, "_pw_lbl", None),
-            getattr(self, "pw_display", None),
-            getattr(self, "_copy_pw_btn", None),
-            getattr(self, "_pw_btn", None),
-        ):
-            if w is not None:
-                w.setVisible(visible)
-        bar = getattr(self, "_share_bar", None)
-        if bar is not None and visible:
-            bar.setVisible(True)
+    def _set_invite_visible(self, visible: bool):
+        btn = getattr(self, "_invite_btn", None)
+        if btn is not None:
+            btn.setVisible(bool(visible))
 
     def _toast(self, message: str, kind: str = "info",
                duration: int = 2200, title: str | None = None):
@@ -2035,6 +1948,9 @@ class RoomWindow(QWidget):
             self._mute_btn.setVisible(self._is_host)
         if hasattr(self, '_ready_all_btn'):
             self._ready_all_btn.setVisible(self._is_host)
+        self._set_invite_visible(
+            bool(self._public_url) and (self._is_host or self._share_info)
+        )
         # Update mute UI only if host
         if self._is_host:
             self._update_chat_muted_ui()
@@ -2048,42 +1964,15 @@ class RoomWindow(QWidget):
             self.chat_input.clear()
 
     def _update_token_display(self, new_token: str):
-        """Update the token display when a new host receives the room token."""
+        """Remember a new room token when a guest is promoted to host."""
         self._public_url = new_token
-        if hasattr(self, 'token_display') and self.token_display:
-            self.token_display.setText(new_token)
-        self._set_token_visible(bool(new_token))
+        self._set_invite_visible(
+            bool(new_token) and (self._is_host or self._share_info)
+        )
         self._refresh_host_pill()
         self._sys_msg("You are now the host! Token updated.", styles.GREEN)
         if self._vlc.connected:
             self._vlc.show_osd("You're now host!", 5.0)
-
-    def _copy_token(self):
-        if not self._public_url:
-            self._toast("No room token available.", "info", 1500)
-            return
-        QApplication.clipboard().setText(self._public_url)
-        self._sys_msg("Token copied to clipboard.", styles.GREEN)
-        self._log_activity("Token copied to clipboard", "success", toast=True, duration=1400)
-
-    def _copy_password(self):
-        if not self._password:
-            return
-        QApplication.clipboard().setText(self._password)
-        self._sys_msg("Password copied to clipboard.", styles.GREEN)
-        self._log_activity("Password copied to clipboard", "success", toast=True, duration=1400)
-
-    def _toggle_password_visibility(self):
-        if self.pw_display.echoMode() == QLineEdit.Password:
-            self.pw_display.setEchoMode(QLineEdit.Normal)
-            self._pw_btn.setText("Hide")
-            self._pw_btn.setObjectName("dangerBtn")
-        else:
-            self.pw_display.setEchoMode(QLineEdit.Password)
-            self._pw_btn.setText("Show")
-            self._pw_btn.setObjectName("plainBtn")
-        self._pw_btn.style().unpolish(self._pw_btn)
-        self._pw_btn.style().polish(self._pw_btn)
 
     def _toggle_mute_chat(self):
         self._chat_muted = not self._chat_muted

@@ -5,6 +5,17 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.9] - 2026-12-20
+
+### Fixed
+- Fixed the brief main-window UI glitch (overlapping/misplaced room cards) seen right before the room window opens: the main-out / room-in transition now fades native `windowOpacity` instead of applying `QGraphicsOpacityEffect` to top-level windows
+- Removed the always-visible token/password share bar from the room window; the room token and password now appear only after pressing **Invite** (including for the host/admin)
+- Invite dialog now shows exactly one copy button, renamed **Copy Invite Code** (removed the duplicate per-field Copy buttons)
+- Invite dialog QR code now opens the SyncWatch GitHub page (`https://github.com/OBITOLZ0X/SyncWatch`) instead of encoding the room token
+
+### Compatibility
+- UI-only release: no protocol, Worker, or server code changes (`server/server.py` and `server host/server.py` remain byte-identical) and no new server requests are introduced
+
 ## [2.6.8] - 2026-12-20
 
 ### Fixed

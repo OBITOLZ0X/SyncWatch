@@ -1273,7 +1273,14 @@ class QRCodeWidget(QWidget):
 # ══════════════════════════════════════════════════════════
 
 class InviteDialog(QDialog):
-    """Modern invite sheet with QR code and copy actions."""
+    """Modern invite sheet with room token, password and a GitHub QR code.
+
+    The QR code opens the SyncWatch GitHub page (not the room token). The room
+    token and password are shown here only — they are never displayed in the
+    room window itself — and a single action copies the full invite code.
+    """
+
+    GITHUB_URL = "https://github.com/OBITOLZ0X/SyncWatch"
 
     def __init__(self, parent, *, token: str, password: str = "",
                  room_name: str = "", share_info: bool = True):
@@ -1314,32 +1321,25 @@ class InviteDialog(QDialog):
         ql = QVBoxLayout(qr_box)
         ql.setContentsMargins(12, 12, 12, 12)
         ql.setAlignment(Qt.AlignCenter)
-        self.qr = QRCodeWidget(self._token if self._token else "", pixel_size=200)
+        self.qr = QRCodeWidget(self.GITHUB_URL, pixel_size=200)
         ql.addWidget(self.qr, alignment=Qt.AlignCenter)
         lay.addWidget(qr_box, alignment=Qt.AlignCenter)
 
-        caption = QLabel("Scan with your phone camera to copy the room token")
+        caption = QLabel("Scan with your phone camera to open SyncWatch on GitHub")
         caption.setObjectName("mutedLabel")
         caption.setAlignment(Qt.AlignCenter)
+        caption.setWordWrap(True)
         lay.addWidget(caption)
 
-        # Token row
+        # Token row (no per-field copy button — one copy action at the bottom)
         tok_lbl = QLabel("ROOM TOKEN")
         tok_lbl.setObjectName("fieldLabel")
         lay.addWidget(tok_lbl)
-        tok_row = QHBoxLayout()
-        tok_row.setSpacing(8)
         self.token_edit = QLineEdit(self._token)
         self.token_edit.setReadOnly(True)
-        tok_row.addWidget(self.token_edit, stretch=1)
-        copy_tok = QPushButton("Copy")
-        copy_tok.setObjectName("accentBtn")
-        copy_tok.setCursor(Qt.PointingHandCursor)
-        copy_tok.clicked.connect(self._copy_token)
-        tok_row.addWidget(copy_tok)
-        lay.addLayout(tok_row)
+        lay.addWidget(self.token_edit)
 
-        if self._password and self._share_info:
+        if self._password:
             pw_lbl = QLabel("PASSWORD")
             pw_lbl.setObjectName("fieldLabel")
             lay.addWidget(pw_lbl)
@@ -1354,11 +1354,6 @@ class InviteDialog(QDialog):
             show_btn.setCursor(Qt.PointingHandCursor)
             show_btn.clicked.connect(lambda: self._toggle_pw(show_btn))
             pw_row.addWidget(show_btn)
-            copy_pw = QPushButton("Copy")
-            copy_pw.setObjectName("accentBtn")
-            copy_pw.setCursor(Qt.PointingHandCursor)
-            copy_pw.clicked.connect(self._copy_password)
-            pw_row.addWidget(copy_pw)
             lay.addLayout(pw_row)
         else:
             self.pw_edit = None
@@ -1370,7 +1365,7 @@ class InviteDialog(QDialog):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
-        copy_invite = QPushButton("Copy Invite Text")
+        copy_invite = QPushButton("Copy Invite Code")
         copy_invite.setObjectName("accentBtn")
         copy_invite.setCursor(Qt.PointingHandCursor)
         copy_invite.clicked.connect(self._copy_invite)
@@ -1404,23 +1399,15 @@ class InviteDialog(QDialog):
     def _flash(self, msg: str):
         self._status.setText(msg)
 
-    def _copy_token(self):
-        QApplication.clipboard().setText(self._token)
-        self._flash("Token copied to clipboard")
-
-    def _copy_password(self):
-        QApplication.clipboard().setText(self._password)
-        self._flash("Password copied to clipboard")
-
     def _invite_text(self) -> str:
         lines = [f"Join my SyncWatch room \u201C{self._room}\u201D!", f"Token: {self._token}"]
-        if self._password and self._share_info:
+        if self._password:
             lines.append(f"Password: {self._password}")
         return "\n".join(lines)
 
     def _copy_invite(self):
         QApplication.clipboard().setText(self._invite_text())
-        self._flash("Invite copied to clipboard")
+        self._flash("Invite code copied to clipboard")
 
     def _save_qr(self):
         from PySide6.QtWidgets import QFileDialog, QMessageBox
@@ -1428,7 +1415,7 @@ class InviteDialog(QDialog):
             QMessageBox.warning(self, "Save QR", "No QR code to save.")
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "Save Invite QR", f"syncwatch-{self._room}-invite.png",
+            self, "Save GitHub QR", "syncwatch-github-qr.png",
             "PNG Image (*.png)",
         )
         if not path:

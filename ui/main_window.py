@@ -2561,34 +2561,58 @@ class MainWindow(QWidget):
         self._disconnect_val_signals()
         self._dismiss_loading()
 
-        # Fade main window out, then reveal the room (respect reduced motion)
+        dur = styles.motion_duration(styles.MOTION_NORMAL)
+
+        # Fade main window out, then reveal the room (respect reduced motion).
+        # Use native windowOpacity on the top-level windows instead of
+        # QGraphicsOpacityEffect: graphics effects on complex styled top-level
+        # windows can paint garbled/overlapping frames right before the room
+        # window appears.
         def _show_room():
-            self.hide()
             try:
-                self.setGraphicsEffect(None)
+                self._main_fade_anim = None
             except Exception:
                 pass
-            if self._room_window:
-                self._room_window.show()
-                self._room_window.raise_()
-                self._room_window.activateWindow()
-                fade_in(self._room_window, styles.MOTION_NORMAL)
+            self.hide()
+            try:
+                self.setWindowOpacity(1.0)
+            except Exception:
+                pass
+            room = self._room_window
+            if not room:
+                return
+            if dur <= 0:
+                room.setWindowOpacity(1.0)
+                room.show()
+                room.raise_()
+                room.activateWindow()
+                return
+            room.setWindowOpacity(0.0)
+            room.show()
+            room.raise_()
+            room.activateWindow()
+            anim = QPropertyAnimation(room, b"windowOpacity", room)
+            anim.setDuration(dur)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setEasingCurve(QEasingCurve.OutCubic)
+            anim.finished.connect(lambda r=room: r.setWindowOpacity(1.0))
+            room._room_fade_anim = anim
+            anim.start()
 
-        dur = styles.motion_duration(styles.MOTION_NORMAL)
         if dur <= 0:
             _show_room()
             return
 
-        self._main_fade_effect = QGraphicsOpacityEffect(self)
-        self._main_fade_effect.setOpacity(1.0)
-        self.setGraphicsEffect(self._main_fade_effect)
-        self._main_fade_anim = QPropertyAnimation(self._main_fade_effect, b"opacity")
-        self._main_fade_anim.setDuration(dur)
-        self._main_fade_anim.setStartValue(1.0)
-        self._main_fade_anim.setEndValue(0.0)
-        self._main_fade_anim.setEasingCurve(QEasingCurve.OutQuad)
-        self._main_fade_anim.finished.connect(_show_room)
-        self._main_fade_anim.start()
+        self.setWindowOpacity(1.0)
+        anim = QPropertyAnimation(self, b"windowOpacity", self)
+        anim.setDuration(dur)
+        anim.setStartValue(1.0)
+        anim.setEndValue(0.0)
+        anim.setEasingCurve(QEasingCurve.OutQuad)
+        anim.finished.connect(_show_room)
+        self._main_fade_anim = anim
+        anim.start()
 
     def _on_val_error(self, msg: str):
         """Server rejected the join or sent an error."""
