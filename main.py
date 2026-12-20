@@ -93,7 +93,7 @@ if __name__ == "__main__":
         try:
             from core.__version__ import __version__
         except ImportError:
-            __version__ = "2.0.0"
+            __version__ = "3.0.0"
         print(f"SyncWatch {__version__}")
         sys.exit(0)
     if "--help" in sys.argv or "-h" in sys.argv:

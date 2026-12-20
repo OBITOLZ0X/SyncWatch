@@ -5,6 +5,22 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-20
+
+### Highlights
+SyncWatch 3.0 is the first major release of the modernized client. It rolls up the complete UI redesign, the protocol v2 sync stack, and the Cloudflare Worker server work from the 2.1–2.6 series into one stable release, including every fix shipped through 2.6.10.
+
+### Added
+- Modern single-screen main window: server discovery on the left and Host (Room setup) + Join (Room invite) on the right in equal-width columns, with a persistent top bar (brand block, Best Server banner, command palette, shortcuts, Settings) and no page switching needed to host or join
+- Dedicated categorized Settings view (Appearance & UI, Player & Paths, GitHub Servers) and a Room Settings dialog (`Ctrl+,`) for theme, accent color with live preview and Cancel revert, and VLC/MPV selection and executable paths applied immediately (re-synced if a file is already playing)
+- Dark (default) and light themes with six accent palettes — Blue (default), Red, Emerald, Copper, Mono and Rose — plus compact mode, reduced motion, command palette (`Ctrl+K`), keyboard shortcuts overlay (`F1`), and a local QR-code invite sheet
+- Redesigned Room window with host/guest and connection pills, an Invite sheet that reveals the token/password only on demand, a participants panel with a live Sync Health card (drift, RTT, clock offset, timeline seq, protocol, quality, state), a Chat tab limited to user messages and GIFs, and an Activity tab that records system, playback and connection events with cross-source deduplication
+- Sync protocol v2: clock sync without extra requests, scheduled synchronized playback (`play_at` / `seq`), server-driven timeline authority, client/server batching, adaptive lead, and backward-compatible v1 fallback; Cloudflare Worker + Durable Object implementation (`cloudflare/`) alongside the Python server
+- Public server discovery backed by encrypted `syncwatch_servers.json`, with latency sorting, live room counts, favorites, server search, recent servers, IPv4/IPv6 display and support for custom self-hosted server lists
+
+### Compatibility
+- Release/version rollout of the 2.6.10 codebase: no protocol, Worker, or server code changes (`server/server.py` and `server host/server.py` remain byte-identical) and no new server requests are introduced
+
 ## [2.6.10] - 2026-12-20
 
 ### Changed
