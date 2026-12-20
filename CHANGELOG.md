@@ -5,6 +5,17 @@ All notable changes to SyncWatch will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.8] - 2026-12-20
+
+### Fixed
+- Room Settings now applies the selected player (VLC / MPV) and executable paths to the current room immediately: saving with MPV selected installs an `MPVController` right away instead of continuing to launch VLC until the room is reopened
+- If a file is already playing when the player changes, the new player is launched with the same file and re-synced; the previous controller is detached and closed quietly
+- Room Settings subtitle now states that player and paths apply instantly
+- Room Settings accent chips use compact padding so all labels (Emerald, Copper, Mono, Rose) are fully visible
+
+### Compatibility
+- UI/settings-only release: no protocol, Worker, or server code changes (`server/server.py` and `server host/server.py` remain byte-identical) and no new server requests are introduced
+
 ## [2.6.7] - 2026-12-20
 
 ### Fixed

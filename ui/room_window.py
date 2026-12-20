@@ -19,7 +19,10 @@ from PySide6.QtWidgets import (
     QMessageBox, QSplitter, QFrame, QMenu, QApplication, QSizePolicy,
     QStyledItemDelegate, QStyle, QGraphicsOpacityEffect,
 )
-from PySide6.QtCore import Qt, Signal, QTimer, QSize, QRect, QModelIndex, QUrl, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import (
+    Qt, Signal, QTimer, QSize, QRect, QModelIndex, QUrl, QPropertyAnimation,
+    QEasingCurve, QSettings,
+)
 from PySide6.QtGui import (
     QFont, QColor, QTextCursor, QPen, QMovie, QTextDocument, QImage,
     QKeySequence, QShortcut,
@@ -31,7 +34,9 @@ from .widgets import (
     LocalStore, ToastManager, SyncHealthPanel, InviteDialog,
     ShortcutsOverlay, RoomSettingsDialog, fade_in, pulse,
 )
-from core.paths import get_gif_cache_dir
+from core.paths import get_gif_cache_dir, get_settings_path
+from core.vlc_controller import VLCController
+from core.mpv_controller import MPVController
 from .win_utils import clear_title_bar_icon
 
 log = logging.getLogger(__name__)
@@ -166,6 +171,7 @@ class RoomWindow(QWidget):
         super().__init__()
         self._client = client
         self._vlc = vlc
+        self._player_prefs = self._read_player_prefs()
         self._is_host = is_host
         self._username = username
         self._room_name = room_name or "Room"
@@ -613,13 +619,31 @@ class RoomWindow(QWidget):
         if hasattr(c, "latency_updated"):
             c.latency_updated.connect(self._on_latency_updated)
 
+        self._wire_player()
+        self._gif_ready.connect(self._on_gif_downloaded)
+        self._wire_room_shortcuts()
+
+    def _wire_player(self):
+        """Connect the active player controller's signals to room slots."""
         v = self._vlc
         v.state_changed.connect(self._on_vlc_state)
         v.file_changed.connect(self._on_vlc_file_changed)
         v.vlc_closed.connect(self._on_vlc_closed)
         v.vlc_ready.connect(self._on_vlc_ready)
-        self._gif_ready.connect(self._on_gif_downloaded)
-        self._wire_room_shortcuts()
+
+    @staticmethod
+    def _read_player_prefs() -> tuple:
+        """Read persisted player choice and paths (local-only, no server I/O)."""
+        try:
+            s = QSettings(get_settings_path(), QSettings.IniFormat)
+            choice = str(s.value("player", "vlc") or "vlc").lower()
+            return (
+                "mpv" if choice == "mpv" else "vlc",
+                str(s.value("vlc_path", "") or "").strip(),
+                str(s.value("mpv_path", "") or "").strip(),
+            )
+        except Exception:
+            return ("vlc", "", "")
 
     # ══════════════════════════════════════════════════════
     #  MODERN UI HELPERS (local only)
@@ -653,9 +677,100 @@ class RoomWindow(QWidget):
             self._refresh_icon()
             self.refresh_theme()
             if saved:
-                self._toast("Settings saved.", "success", 1500)
+                switched = self._apply_player_settings(
+                    getattr(dlg, "_player_choice", "vlc"),
+                    dlg.vlc_edit.text().strip(),
+                    dlg.mpv_edit.text().strip(),
+                )
+                if switched:
+                    self._toast(
+                        f"Player switched to {self._player_name}.", "success", 1700
+                    )
+                else:
+                    self._toast("Settings saved.", "success", 1500)
         except Exception as exc:
             log.debug("Room settings dialog failed: %s", exc)
+
+    def _apply_player_settings(self, choice: str, vlc_path: str, mpv_path: str) -> bool:
+        """Install the player selected in Room Settings for this room.
+
+        Local-only (no server traffic). Replaces the current controller when the
+        player choice or the active player's executable path changed. If a file
+        was already playing, the new player is launched with that same file and
+        re-synced through the normal ready/pending-file flow.
+        """
+        new_choice = "mpv" if str(choice).lower() == "mpv" else "vlc"
+        new_prefs = (new_choice, (vlc_path or "").strip(), (mpv_path or "").strip())
+        old_prefs = getattr(self, "_player_prefs", None) or ("vlc", "", "")
+        if new_prefs == old_prefs:
+            return False
+        self._player_prefs = new_prefs
+
+        old_player = self._vlc
+        old_choice = "mpv" if isinstance(old_player, MPVController) else "vlc"
+        if new_choice == old_choice:
+            # Only the inactive player's path changed — nothing to swap now.
+            idx = 2 if new_choice == "mpv" else 1
+            if new_prefs[idx] == old_prefs[idx]:
+                return False
+
+        # Remember a playing file so the replacement player can resume it.
+        pending_path = ""
+        if getattr(old_player, "connected", False) and self._file_loaded:
+            pending_path = str(getattr(old_player, "file_path", "") or "")
+
+        # Detach and stop the previous controller quietly (not a user close).
+        for sig_name, slot in (
+            ("state_changed", self._on_vlc_state),
+            ("file_changed", self._on_vlc_file_changed),
+            ("vlc_closed", self._on_vlc_closed),
+            ("vlc_ready", self._on_vlc_ready),
+        ):
+            try:
+                getattr(old_player, sig_name).disconnect(slot)
+            except Exception:
+                pass
+        try:
+            old_player.close()
+        except Exception:
+            pass
+        try:
+            old_player.deleteLater()
+        except Exception:
+            pass
+
+        if new_choice == "mpv":
+            player = MPVController(mpv_path=new_prefs[2] or None)
+        else:
+            player = VLCController(vlc_path=new_prefs[1] or None)
+        self._vlc = player
+        self._wire_player()
+
+        if pending_path and os.path.isfile(pending_path):
+            self._file_loaded = False
+            self._is_ready = False
+            self._all_ready = False
+            self._server_playing = False
+            self._cancel_scheduled_play()
+            self._reset_player_rate()
+            self._refresh_ready_btn()
+            ok = player.launch(file_path=pending_path)
+            if ok:
+                self._pending_file = pending_path
+                self._refresh_file_label()
+            else:
+                self._pending_file = None
+                self._sys_msg(
+                    f"Failed to launch {self._player_name}. Check Settings.", styles.RED
+                )
+                self._log_activity(
+                    f"Failed to launch {self._player_name}", "error", toast=True
+                )
+        else:
+            self._pending_file = None
+            self._refresh_file_label()
+        self._refresh_osd_state()
+        return True
 
     def _refresh_icon(self):
         if hasattr(self, "_settings_btn"):
@@ -992,7 +1107,6 @@ class RoomWindow(QWidget):
     @property
     def _player_name(self) -> str:
         """Return 'VLC' or 'MPV' depending on controller type."""
-        from core.mpv_controller import MPVController
         return "MPV" if isinstance(self._vlc, MPVController) else "VLC"
 
     def _on_vlc_ready(self):

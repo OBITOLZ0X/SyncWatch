@@ -318,6 +318,11 @@ QPushButton#accentBtn[compactAction="true"],
 QPushButton#dangerBtn[compactAction="true"] {{
     padding: 0px 10px;
 }}
+/* Compact accent chips (Room Settings accent row) so all labels fit. */
+QPushButton#accentBtn[compactChip="true"],
+QPushButton#plainBtn[compactChip="true"] {{
+    padding: 6px 8px;
+}}
 
 QPushButton#plainBtn {{
     background-color: {BG_OVERLAY};

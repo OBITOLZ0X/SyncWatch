@@ -1767,9 +1767,8 @@ class SessionSummaryDialog(QDialog):
 class RoomSettingsDialog(QDialog):
     """Change appearance, active player and player paths from inside a room.
 
-    Theme and accent apply instantly (and are persisted). Player choice and
-    executable paths are stored in the existing INI settings and take effect
-    the next time a room is opened.
+    Theme, accent, player and paths apply instantly to this room and are
+    saved for the next room you open.
     """
 
     def __init__(self, parent=None):
@@ -1815,8 +1814,8 @@ class RoomSettingsDialog(QDialog):
         title.setObjectName("pageTitle")
         lay.addWidget(title)
         sub = QLabel(
-            "Theme and accent apply instantly to this room. Player choice and "
-            "paths are saved for the next room you open."
+            "Theme, accent, player and paths apply instantly to this room "
+            "and are saved for the next room you open."
         )
         sub.setObjectName("pageSubtitle")
         sub.setWordWrap(True)
@@ -1857,6 +1856,7 @@ class RoomSettingsDialog(QDialog):
         self._accent_btns = {}
         for key, info in styles.ACCENT_THEMES.items():
             btn = QPushButton("  " + info.get("label", key.title()))
+            btn.setProperty("compactChip", True)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setMinimumHeight(32)
             btn.setIconSize(QSize(13, 13))
